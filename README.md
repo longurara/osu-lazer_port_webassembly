@@ -1,7 +1,7 @@
 # osu! web (osu!lazer ported to WebAssembly)
 
 Runs osu!lazer (C# / .NET 10) in the browser using .NET `browser-wasm`, WebGL2 and Web Audio.
-Detailed plan and progress log (in Vietnamese): [PLAN.md](PLAN.md).
+Detailed plan and progress log: [PLAN.md](PLAN.md).
 
 > For personal / non-commercial use only. The osu! source code is MIT, but `osu-resources` is CC BY-NC and the "osu!" trademark belongs to ppy.
 > The web build runs **offline** and never connects to the official servers.

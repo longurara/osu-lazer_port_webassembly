@@ -1,150 +1,150 @@
-# Kế hoạch port osu!lazer sang WebAssembly
+# Plan: porting osu!lazer to WebAssembly
 
-> Hướng đi: port nguyên bản osu!lazer (C# / .NET) sang `browser-wasm`.
-> Ước tính: 4–8 tháng nếu làm một mình. Có mốc đánh giá (go/no-go) sau Giai đoạn 1.
-> Lập ngày: 2026-12-01
+> Approach: port the original osu!lazer (C# / .NET) to `browser-wasm`.
+> Estimate: 4–8 months for a single developer, with a go/no-go checkpoint after Phase 1.
+> Started: 2026-12-01
 
-## Hiện trạng máy
+## Starting point (development machine)
 
-| Thứ | Vị trí / Kết quả |
+| Item | Location / result |
 |---|---|
-| Chương trình game | `%LOCALAPPDATA%\osulazer\current` — osu!(lazer) **2026.1117.0**, chạy trên **.NET 10** (398 file, ~291 MB) |
-| Dữ liệu người chơi | `%APPDATA%\osu` (Realm, cài đặt; hầu như chưa có beatmap) |
-| Mã nguồn osu | **Chưa có.** Phải clone `ppy/osu` và `ppy/osu-framework` |
-| Công cụ | Có git, node, cargo, python, VS Code. **Thiếu .NET SDK** |
-| Phần cứng | Core Ultra 7 155H, 15 GB RAM, RTX 4070 Laptop + Intel Arc |
+| Game install | `%LOCALAPPDATA%\osulazer\current` — osu!(lazer) **2026.1117.0**, running on **.NET 10** (398 files, ~291 MB) |
+| Player data | `%APPDATA%\osu` (Realm, settings; almost no beatmaps) |
+| osu source code | **Not present.** `ppy/osu` and `ppy/osu-framework` need to be cloned |
+| Tools | git, node, cargo, python, VS Code. **.NET SDK missing** |
+| Hardware | Core Ultra 7 155H, 15 GB RAM, RTX 4070 Laptop + Intel Arc |
 
-## Thành phần không chạy được trên trình duyệt
+## Components that cannot run in a browser
 
-| Thư viện native trong bản cài | Vai trò | Cách thay trên web |
+| Native library in the install | Role | Web replacement |
 |---|---|---|
-| `bass.dll`, `bass_fx`, `bassmix`, `basswasapi` | Âm thanh (closed-source) | Backend **Web Audio** mới |
-| `realm-wrappers.dll` | Database (beatmap, điểm, skin) | Lớp thay thế Realm, lưu vào IndexedDB/OPFS |
-| `SDL3.dll`, `SDL2.dll` | Cửa sổ, input | `WebGameHost` dùng `<canvas>` + sự kiện DOM |
-| `ppy.Veldrid*`, `libveldrid-spirv`, `vk.dll` | Render | Renderer **WebGL2**, shader biên dịch sẵn sang GLSL ES 3.0 |
-| `avcodec/avformat` (FFmpeg) | Video nền beatmap | `<video>` của trình duyệt, hoặc tắt lúc đầu |
-| `osu.Game.Auth.dll`, `AuthNative.dll` | Đăng nhập chính thức (closed-source) | **Bỏ.** Bản web chỉ chơi offline |
-| `osu.Game.Resources.dll` (**129 MB**) | Âm thanh, texture, font | Tách ra, tải dần qua HTTP |
+| `bass.dll`, `bass_fx`, `bassmix`, `basswasapi` | Audio (closed source) | New **Web Audio** backend |
+| `realm-wrappers.dll` | Database (beatmaps, scores, skins) | Realm replacement layer, persisted to IndexedDB/OPFS |
+| `SDL3.dll`, `SDL2.dll` | Window, input | `WebGameHost` using a `<canvas>` + DOM events |
+| `ppy.Veldrid*`, `libveldrid-spirv`, `vk.dll` | Rendering | **WebGL2** renderer, shaders precompiled to GLSL ES 3.0 |
+| `avcodec/avformat` (FFmpeg) | Beatmap background video | The browser's `<video>`, or disabled at first |
+| `osu.Game.Auth.dll`, `AuthNative.dll` | Official login (closed source) | **Dropped.** The web build is offline only |
+| `osu.Game.Resources.dll` (**129 MB**) | Audio, textures, fonts | Split out and loaded lazily over HTTP |
 
-## Các giai đoạn
+## Phases
 
-### Giai đoạn 0 — Chuẩn bị (~1 tuần)
-- [x] Cài .NET 10 SDK (10.0.404) + workload `wasm-tools` (runtime 10.0.15, Emscripten 3.1.56).
-- [x] Clone `ppy/osu` tag `2026.1117.0-lazer` → `external/osu` và `ppy/osu-framework` tag `2026.1117.0` → `external/osu-framework` (shallow submodule, trỏ upstream).
-- [x] Chạy `UseLocalFramework.ps1` để osu build với framework local.
-- [x] Build `osu.Desktop` (Release + Debug) thành công, 0 lỗi; chạy bản Debug khởi động được, log không có lỗi.
-- [x] `git init` ở `D:\02_Projects\osu_web`.
-- [ ] Fork 2 repo lên GitHub và đổi URL submodule sang fork (chưa làm — cần xác nhận tài khoản).
+### Phase 0 — Setup (~1 week)
+- [x] Install .NET 10 SDK (10.0.404) + the `wasm-tools` workload (runtime 10.0.15, Emscripten 3.1.56).
+- [x] Clone `ppy/osu` tag `2026.1117.0-lazer` → `external/osu` and `ppy/osu-framework` tag `2026.1117.0` → `external/osu-framework` (shallow submodules pointing upstream).
+- [x] Run `UseLocalFramework.ps1` so osu builds against the local framework.
+- [x] Build `osu.Desktop` (Release + Debug) successfully with 0 errors; the Debug build starts and its log is clean.
+- [x] `git init` in the project root.
+- [ ] Fork both repositories on GitHub and point the submodules at the forks (not done; the web changes are kept in `patches/` instead).
 
-**Ghi chú từ Giai đoạn 0:**
-- Chạy bản build từ mã nguồn: `external\osu\osu.Desktop\bin\Debug\net10.0\osu!.exe`. Bản Debug dùng thư mục dữ liệu riêng `%APPDATA%\osu-development`, không đụng dữ liệu bản cài.
-- Desktop chọn renderer theo thứ tự D3D11 → OpenGL → Vulkan; máy này dùng Veldrid + D3D11. Bản web sẽ cần đường OpenGL/GLES → WebGL2.
-- Font mất ~6,7 s để tải lần đầu (từ `osu.Game.Resources`) — chỉ số cần theo dõi khi lên web.
-- Dependency đáng chú ý của framework: ManagedBass (+Fx/Mix/Wasapi), Veldrid + Veldrid.SPIRV, SDL2/SDL3, FFmpeg.AutoGen, OpenTabletDriver, ImageSharp/StbiSharp, `osu.Framework.SourceGeneration`. osu.Game thêm Realm 20.1.0 và Sentry 6.11.0.
+**Notes from Phase 0:**
+- The source build runs from `external\osu\osu.Desktop\bin\Debug\net10.0\osu!.exe`. Debug builds use their own data folder `%APPDATA%\osu-development` and do not touch the installed game's data.
+- On desktop the renderer is chosen in the order D3D11 → OpenGL → Vulkan; this machine uses Veldrid + D3D11. The web build needs the OpenGL/GLES → WebGL2 path.
+- Fonts take ~6.7 s to load the first time (from `osu.Game.Resources`) — a metric to watch on the web.
+- Notable framework dependencies: ManagedBass (+Fx/Mix/Wasapi), Veldrid + Veldrid.SPIRV, SDL2/SDL3, FFmpeg.AutoGen, OpenTabletDriver, ImageSharp/StbiSharp, `osu.Framework.SourceGeneration`. osu.Game adds Realm 20.1.0 and Sentry 6.11.0.
 
-### Giai đoạn 1 — Bản thử nghiệm ⚠️ (2–3 tuần, go/no-go)
-- [x] `WebGameHost` chạy `ExecutionMode.SingleThread`, vòng lặp theo `requestAnimationFrame` thay vì vòng lặp chặn.
-- [x] Vẽ được `Box`, sprite và `SpriteText` bằng WebGL2 (`src/SampleGame.Web`, 1000–5000 box xoay).
-- [x] Chọn cách gọi WebGL: **giữ nguyên `GLRenderer` + osuTK**, nạp bảng con trỏ hàm của osuTK bằng `emscripten_webgl2_get_proc_address` (shim C `src/native/webgl_shim.c`). Mono WASM gọi được GL qua calli — không cần viết renderer mới.
-- [x] **Mốc đánh giá:** cảnh vài nghìn drawable phải giữ được 60 FPS với AOT. Nếu không → cân nhắc chuyển sang hướng B (viết client mới bằng Rust).
-  - **Kết quả: GO.** Chi phí CPU mỗi frame (update + draw submission), Chrome, Core Ultra 7 155H, mỗi box có 1 transform xoay:
+### Phase 1 — Prototype ⚠️ (2–3 weeks, go/no-go)
+- [x] `WebGameHost` runs in `ExecutionMode.SingleThread`, with the loop driven by `requestAnimationFrame` instead of a blocking loop.
+- [x] Draw `Box`, sprites and `SpriteText` with WebGL2 (`src/SampleGame.Web`, 1000–5000 rotating boxes).
+- [x] WebGL calling strategy: **keep the existing `GLRenderer` + osuTK**, and fill osuTK's function pointer table with `emscripten_webgl2_get_proc_address` (C shim `src/native/webgl_shim.c`). Mono WASM can call GL via calli — no new renderer needed.
+- [x] **Checkpoint:** a scene with a few thousand drawables must hold 60 FPS with AOT. If not → consider approach B (writing a new client in Rust).
+  - **Result: GO.** CPU cost per frame (update + draw submission), Chrome, Core Ultra 7 155H, one rotation transform per box:
 
-    | Box | Debug (thông dịch) | Release AOT trung bình | AOT p99 |
+    | Boxes | Debug (interpreted) | Release AOT mean | AOT p99 |
     |---|---|---|---|
-    | 1000 | ~61 ms | 4,3 ms | 7,6 ms |
-    | 3000 | — | 13,2 ms | 18,6 ms |
-    | 5000 | — | 20,2 ms | 28,9 ms |
+    | 1000 | ~61 ms | 4.3 ms | 7.6 ms |
+    | 3000 | — | 13.2 ms | 18.6 ms |
+    | 5000 | — | 20.2 ms | 28.9 ms |
 
-  - AOT nhanh ~14× so với thông dịch → **bản phát hành bắt buộc AOT**. Publish AOT mất ~7 phút; `dotnet.native.wasm` 44 MB, `_framework` 109 MB chưa nén (việc của Giai đoạn 5).
-  - AOT cần trimming: dùng `TrimMode=partial`, và cho các assembly chỉ dành cho desktop (Vortice, SDL, alsa-sharp, OpenTabletDriver, Veldrid, BASS…) chạy thông dịch qua `_AOT_InternalForceInterpretAssemblies` vì chúng không AOT được.
+  - AOT is ~14× faster than the interpreter → **release builds must use AOT**. An AOT publish takes ~7 minutes; `dotnet.native.wasm` is 44 MB and `_framework` 109 MB uncompressed (to be addressed in Phase 5).
+  - AOT needs trimming: use `TrimMode=partial`, and run desktop-only assemblies (Vortice, SDL, alsa-sharp, OpenTabletDriver, Veldrid, BASS…) in the interpreter via `_AOT_InternalForceInterpretAssemblies`, since they cannot be AOT-compiled.
 
-**Patch framework trong Giai đoạn 1** (fork `external/osu-framework`):
-- `RuntimeInfo`: thêm `Platform.Web`/`IsWeb`; `GameHost`: ưu tiên renderer OpenGL trên web.
-- `Platform/Web/`: `WebGameHost`, `WebWindow`, `WebGraphicsSurface` (WebGL2 qua emscripten), `WebInterop`, `WebShaderSource`, `WebTaskPump`, `WebInput`.
-- `GameThread`: tắt throttling bằng `Thread.Sleep` trên web.
-- `ThreadedTaskScheduler`: không tạo thread trên web; task chạy trên main thread mỗi frame (`RunPendingWebTasks`).
-- `TaskExtensions.WaitSafely/GetResultSafely`: trên web tự "bơm" thread pool + scheduler khi phải chờ (**nợ kỹ thuật**: gọi `ThreadPoolWorkQueue.Dispatch` nội bộ qua reflection).
-- `ExtensionMethods.ComputeMD5Hash`: dùng `ManagedMD5` trên web (runtime trình duyệt không có MD5; đã xác nhận khớp MD5 desktop).
-- `ShaderCompilationStore`: trên web lấy shader đã biên dịch sẵn (`shader-cache/…`), dev server biên dịch khi thiếu (`tools/DevServer`).
-- Audio: bỏ qua BASS trên web (thay bằng backend Web Audio ở Giai đoạn 2).
+**Framework patches in Phase 1** (in `external/osu-framework`):
+- `RuntimeInfo`: add `Platform.Web`/`IsWeb`; `GameHost`: prefer the OpenGL renderer on the web.
+- `Platform/Web/`: `WebGameHost`, `WebWindow`, `WebGraphicsSurface` (WebGL2 via emscripten), `WebInterop`, `WebShaderSource`, `WebTaskPump`, `WebInput`.
+- `GameThread`: disable `Thread.Sleep` throttling on the web.
+- `ThreadedTaskScheduler`: no threads on the web; tasks run on the main thread every frame (`RunPendingWebTasks`).
+- `TaskExtensions.WaitSafely/GetResultSafely`: on the web, pump the thread pool + schedulers while waiting (**tech debt**: calls the internal `ThreadPoolWorkQueue.Dispatch` via reflection).
+- `ExtensionMethods.ComputeMD5Hash`: use `ManagedMD5` on the web (the browser runtime has no MD5; verified to match desktop MD5).
+- `ShaderCompilationStore`: on the web, fetch precompiled shaders (`shader-cache/…`); the dev server compiles missing ones (`tools/DevServer`).
+- Audio: skip BASS on the web (replaced by the Web Audio backend in Phase 2).
 
-### Giai đoạn 2 — Port osu-framework (6–10 tuần)
-- [x] **Render:** framebuffer, masking, texture atlas chạy qua `GLRenderer` trên WebGL2 (slider, blur, UI của osu! đều hiển thị). Shader: dev server biên dịch, kết quả lưu ở `assets/shader-cache/` để đóng gói.
-  - [x] Sửa lỗi `TextureMagFilter` nhận enum framework thay vì hằng số GL (WebGL báo `INVALID_ENUM`).
-  - [x] Chữ số HUD thành ô vuông: do tra texture tái nhập (re-entrant) trên một luồng → `TextureStore` tự nạp thay vì chờ. Đã kiểm chứng.
-- [x] **Âm thanh:** backend Web Audio (`osu.Framework/Audio/Web`): `TrackWeb` (AudioBufferSourceNode, đồng hồ theo `AudioContext.currentTime`), `SampleWeb`/`SampleChannelWeb`, `WebAudioMixer` (chưa có effect). Đã thử: decode, phát, dừng, tua, hitsound.
-  - [x] DT/HT giữ cao độ: kéo giãn buffer bằng WSOLA (JS) một lần cho mỗi tempo (~0,4 s cho bài 90 s), đồng hồ quy về thời gian gốc. Đã thử trong game.
-  - [x] Bù `outputLatency`; file âm thanh rất nhỏ/không decode được (wav rỗng để tắt hitsound) coi là im lặng.
-  - [ ] Chưa có amplitude (`AnalyserNode`) cho hiệu ứng nhạc ở menu.
-- [x] **Input:** chuột (vị trí, nút, cuộn, `pointerrawupdate`), bàn phím (`KeyboardEvent.code` → osuTK `Key`), nhập chữ. JS gom sự kiện, C# lấy cả lô mỗi frame (`WebInput.cs`, `src/web/osu-web.js`).
-  - [ ] Pointer Lock (chuột tương đối), cảm ứng, IME.
-- [x] **Lưu trữ:** IDBFS mount ở `/osu-web`, đồng bộ IndexedDB mỗi 5 s và khi ẩn trang (`src/osu.Web/wwwroot/main.js`).
-- [ ] **Kiểm thử:** chạy VisualTests của osu-framework trên trình duyệt.
+### Phase 2 — Porting osu-framework (6–10 weeks)
+- [x] **Rendering:** framebuffers, masking and texture atlases work through `GLRenderer` on WebGL2 (sliders, blur and the osu! UI all render). Shaders: compiled by the dev server, results stored in `assets/shader-cache/` for packaging.
+  - [x] Fixed `TextureMagFilter` receiving the framework enum instead of the GL constant (WebGL reported `INVALID_ENUM`).
+  - [x] HUD digits rendered as squares: caused by re-entrant texture lookups on a single thread → `TextureStore` now loads inline instead of waiting. Verified.
+- [x] **Audio:** Web Audio backend (`osu.Framework/Audio/Web`): `TrackWeb` (AudioBufferSourceNode, clock based on `AudioContext.currentTime`), `SampleWeb`/`SampleChannelWeb`, `WebAudioMixer` (no effects yet). Tested: decode, play, stop, seek, hitsounds.
+  - [x] DT/HT keep pitch: the buffer is time-stretched with WSOLA (JS) once per tempo (~0.4 s for a 90 s song), and the clock maps back to original time. Tested in game.
+  - [x] Compensate for `outputLatency`; very small or undecodable audio files (empty wavs used to mute hitsounds) are treated as silence.
+  - [ ] No amplitude data (`AnalyserNode`) yet for the menu's music-reactive effects.
+- [x] **Input:** mouse (position, buttons, wheel, `pointerrawupdate`), keyboard (`KeyboardEvent.code` → osuTK `Key`), text input. JS batches events and C# drains the whole batch each frame (`WebInput.cs`, `src/web/osu-web.js`).
+  - [ ] Pointer Lock (relative mouse), touch, IME.
+- [x] **Storage:** IDBFS mounted at `/osu-web`, synced to IndexedDB every 5 s and when the page is hidden (`src/osu.Web/wwwroot/main.js`).
+- [ ] **Testing:** run osu-framework's VisualTests in the browser.
 
-### Giai đoạn 3 — Port osu.Game (6–10 tuần, khó nhất)
-- [x] **Thay Realm:** `src/Realms.Web` — bản `Realms` managed trong bộ nhớ (bảng theo kiểu, quét đồ thị khi commit, LINQ qua `EnumerableQuery`, RQL cho `Filter()`, subscription có `ChangeSet`, lưu JSON). Bật bằng `-p:OsuWeb=true` (osu.Game build ra `obj-web/bin-web`, định nghĩa `OSU_WEB`, bỏ gói Realm + Fody).
-  - Vá model: list chỉ-getter khởi tạo `new List<T>()`, backlink tính bằng `Backlinks<T>()` (dưới `#if OSU_WEB`).
-  - Realm SDK thật không dùng được: không có bản wasm của `realm-wrappers`, realm-core bắt buộc thread, SDK đã ngừng phát triển (9/2024).
-  - [ ] Chưa có rollback transaction; migration chỉ là "bỏ dữ liệu cũ nếu khác schema".
-- [ ] Tách resources khỏi DLL, tải dần qua HTTP (`osu.Game.Resources.dll` 129 MB).
-- [x] Tắt: online/API (`DummyAPIAccess` offline), `online.db`, banner menu, tự bật đăng nhập, thông báo "not an official build".
-  - Gửi điểm lên server chính thức: **không làm** (cần client chính thức + thành phần xác thực đóng; giả mạo vi phạm điều khoản). Hướng hợp lệ: tự host server mã nguồn mở của ppy.
-  - [x] `WebRequest`: dùng `HttpClientHandler` (fetch) thay `SocketsHttpHandler`, bỏ dò IPv6 bằng socket.
-- [x] Nạp assembly ruleset trước khi chạy (trình duyệt không có thư mục để quét DLL).
-- [x] Tắt `InvariantGlobalization` cho osu.Web (cần culture thật cho localisation).
-- [x] **Mục tiêu: vào được menu chính.** ✅
+### Phase 3 — Porting osu.Game (6–10 weeks, the hardest part)
+- [x] **Realm replacement:** `src/Realms.Web` — a managed in-memory `Realms` implementation (per-type tables, object-graph scan on commit, LINQ via `EnumerableQuery`, RQL for `Filter()`, subscriptions with `ChangeSet`, JSON persistence). Enabled with `-p:OsuWeb=true` (osu.Game builds into `obj-web/bin-web`, defines `OSU_WEB`, drops the Realm + Fody packages).
+  - Model patches: getter-only lists initialised with `new List<T>()`, backlinks computed with `Backlinks<T>()` (under `#if OSU_WEB`).
+  - The real Realm SDK cannot be used: there is no wasm build of `realm-wrappers`, realm-core requires threads, and the SDK was discontinued (09/2024).
+  - [ ] No transaction rollback yet; migration is just "drop old data if the schema differs".
+- [ ] Split resources out of the DLL and load them lazily over HTTP (`osu.Game.Resources.dll` is 129 MB).
+- [x] Disabled: online/API (offline `DummyAPIAccess`), `online.db`, the menu banner, automatic login prompt, the "not an official build" notification.
+  - Submitting scores to the official servers: **will not be done** (it requires the official client and closed authentication components; spoofing them violates the terms of service). The legitimate route is self-hosting ppy's open-source server.
+  - [x] `WebRequest`: use `HttpClientHandler` (fetch) instead of `SocketsHttpHandler`, and skip the socket-based IPv6 probe.
+- [x] Preload ruleset assemblies before startup (the browser has no directory to scan for DLLs).
+- [x] Disable `InvariantGlobalization` for osu.Web (real cultures are needed for localisation).
+- [x] **Goal: reach the main menu.** ✅
 
-### Giai đoạn 4 — Gameplay (3–4 tuần)
-- [x] Nhập `.osz` (kéo-thả vào trang, hoặc `?import=<file>` khi dev), màn chọn bài (số sao được tính), **chơi được ruleset osu!**: hit circle, slider, approach circle, phán định, HP, màn fail/retry. ✅
-- [x] Thêm taiko, catch, mania (tham chiếu + nạp assembly). Đã chơi thử Autoplay cả 4 ruleset bằng map osu! chuyển đổi (AOT, 2560×1440): osu 4,4/3,9 ms, taiko 4,0/4,5 ms, catch 4,3/5,2 ms, mania 6,0/5,0 ms (CPU/GPU).
-- [x] **Video nền:** `WebVideo` (framework) + `<video>` cho mp4/webm, và tự tách AVI + giải mã H.264 bằng WebCodecs cho AVI (phổ biến trong map cũ). Frame chép vào texture GL qua EM_JS. Đã thử trong game (map có `ed.avi`).
-- [ ] Đồng hồ: bù `outputLatency`; so timing với bản desktop; thử Autoplay.
-- [ ] Import chạy trọn trong một frame (giật nhiều giây) → cần chia nhỏ / nhường frame.
+### Phase 4 — Gameplay (3–4 weeks)
+- [x] Import `.osz` files (drag and drop onto the page, or `?import=<file>` in development), song select (star ratings computed), **the osu! ruleset is playable**: hit circles, sliders, approach circles, judgements, HP, fail/retry screens. ✅
+- [x] Add taiko, catch and mania (references + assembly preloading). All 4 rulesets tested with Autoplay on a converted osu! map (AOT, 2560×1440): osu 4.4/3.9 ms, taiko 4.0/4.5 ms, catch 4.3/5.2 ms, mania 6.0/5.0 ms (CPU/GPU).
+- [x] **Background video:** `WebVideo` (framework) + `<video>` for mp4/webm, plus a custom AVI demuxer with H.264 decoding through WebCodecs for AVI (common in older maps). Frames are copied into a GL texture via EM_JS. Tested in game (a map with `ed.avi`).
+- [ ] Clock: compensate for `outputLatency`; compare timing against the desktop build; test with Autoplay.
+- [ ] Import runs entirely within one frame (stalls for several seconds) → needs to be split up / yield between frames.
 
-### Giai đoạn 5 — Tối ưu (3–4 tuần)
-- [x] AOT cho osu.Web (`./tools/build-web.ps1 -Mode Aot`, ~15 phút): `dotnet.native.wasm` 87 MB, `_framework` ~258 MB chưa nén.
-  - [x] Lỗi Mono AOT "Cannot box IsByRefLike type Span<byte>" khi import (stream bộ nhớ của Toolkit.HighPerformance trong `ZipArchiveReader`) → web đọc entry vào `byte[]`.
-- [x] **FPS (mục tiêu ~80 trên màn 120 Hz 2560×1600, Intel Arc iGPU):**
-  - [x] Bỏ `glFinish` mỗi frame (`GameHost.Swap` khi bật vsync) — trình duyệt tự present sau requestAnimationFrame; trước đó CPU phải chờ GPU mỗi frame.
-  - [x] **Lệnh GL gọi trực tiếp:** osuTK gọi GL qua con trỏ hàm (calli) mà Mono LLVM-only AOT không biên dịch được → mỗi lệnh GL rơi về trình thông dịch (+ ghi log). Thêm `osu.Framework/Graphics/OpenGL/GL.cs` che lớp `GL` của osuTK trong renderer: trên web các lệnh nóng là `DllImport` thẳng vào WebGL của emscripten, desktop vẫn dùng osuTK. Gameplay có video: CPU p90 12,6 → 6,3 ms, tối đa 19,5 → 8 ms.
-  - [x] Generic: tạo batch/uniform buffer qua phương thức ảo generic → Mono AOT dùng mã gsharedvt và `DrawQuad` rơi về thông dịch (bảng chọn mod CPU ~16 ms). Thêm đường gọi không ảo (`CreateQuadBatchDirect`…) + khai báo tường minh `GLQuadBatch<TexturedVertex2D>`… → bảng chọn mod: CPU 15,8 → 9,8 ms, GPU 12,7 → 8,6 ms (≈ 100 FPS); phần thông dịch 31% → 12% số mẫu.
-  - [x] Video: chỉ tải frame lên GPU khi có frame mới (video 24 fps, màn hình 120 Hz); shim C bớt `getParameter` (có hiệu lực từ lần build AOT kế tiếp).
-  - [x] `AudioContext.currentTime` đọc 1 lần/frame (đồng hồ track được hỏi nhiều lần mỗi frame); `-sGL_TRACK_ERRORS=0`.
-  - Đo bản AOT (`window.__measure()`: CPU quanh lệnh frame + GPU bằng `EXT_disjoint_timer_query_webgl2`) ở 2560×1600:
+### Phase 5 — Optimisation (3–4 weeks)
+- [x] AOT for osu.Web (`./tools/build-web.ps1 -Mode Aot`, ~15 minutes): `dotnet.native.wasm` 87 MB, `_framework` ~258 MB uncompressed.
+  - [x] Mono AOT error "Cannot box IsByRefLike type Span<byte>" during import (Toolkit.HighPerformance memory stream in `ZipArchiveReader`) → on the web, entries are read into a `byte[]`.
+- [x] **FPS (target ~80 on a 120 Hz 2560×1600 display, Intel Arc iGPU):**
+  - [x] Removed the per-frame `glFinish` (`GameHost.Swap` with vsync on) — the browser presents after requestAnimationFrame by itself; before this the CPU waited on the GPU every frame.
+  - [x] **Direct GL calls:** osuTK calls GL through function pointers (calli), which Mono's LLVM-only AOT cannot compile → every GL call fell back to the interpreter (+ logging). Added `osu.Framework/Graphics/OpenGL/GL.cs`, which shadows osuTK's `GL` class inside the renderer: on the web the hot calls are `DllImport`s straight into emscripten's WebGL, while desktop still uses osuTK. Gameplay with video: CPU p90 12.6 → 6.3 ms, max 19.5 → 8 ms.
+  - [x] Generics: creating batches/uniform buffers through generic virtual methods made Mono AOT use gsharedvt code, so `DrawQuad` fell back to the interpreter (mod select CPU ~16 ms). Added non-virtual call paths (`CreateQuadBatchDirect`…) + explicit instantiations such as `GLQuadBatch<TexturedVertex2D>` → mod select: CPU 15.8 → 9.8 ms, GPU 12.7 → 8.6 ms (≈ 100 FPS); interpreted share dropped from 31% → 12% of samples.
+  - [x] Video: only upload frames to the GPU when a new frame is available (24 fps video on a 120 Hz display); the C shim avoids `getParameter` (takes effect from the next AOT build).
+  - [x] `AudioContext.currentTime` is read once per frame (the track clock is queried many times per frame); `-sGL_TRACK_ERRORS=0`.
+  - Measurements of the AOT build (`window.__measure()`: CPU around the frame call + GPU via `EXT_disjoint_timer_query_webgl2`) at 2560×1600:
 
-    | Màn | CPU trung bình | GPU trung bình |
+    | Screen | Mean CPU | Mean GPU |
     |---|---|---|
-    | Menu chính | 2,2 ms | < 3 ms (6,7 ms ở 5120×3200) |
-    | Chọn bài | 6,4 ms (p90 9,8) | 1,3 ms |
-    | Gameplay (Autoplay) | 5,6 ms (max ~11) | 4,2 ms |
+    | Main menu | 2.2 ms | < 3 ms (6.7 ms at 5120×3200) |
+    | Song select | 6.4 ms (p90 9.8) | 1.3 ms |
+    | Gameplay (Autoplay) | 5.6 ms (max ~11) | 4.2 ms |
 
-    → CPU và GPU song song, đều dưới 12,5 ms → đủ cho 80 FPS, gần 120 FPS (trần của màn hình).
-  - Gợi ý: Windows Settings → Graphics → đặt Chrome/Edge "High performance" để dùng RTX 4070 thay vì Intel Arc.
-  - Công cụ: `window.__measure()`, `window.__profile(giây)` (cần header `Document-Policy: js-profiling` từ DevServer, symbol map `WasmEmitSymbolMap`), `window.__setRenderScale(x)` / `?scale=`.
-- [ ] **Giật/lag** — nguyên nhân đã xác định:
-  - [x] Intro "Welcome": DB mất sau mỗi lần tải trang → osu import lại `triangles.osz` *đồng bộ* trong intro (đứng vài giây). Đã có lưu IndexedDB nên chỉ xảy ra lần đầu.
-  - [x] `WaitSafely` trên web từng "bơm" toàn bộ việc nền rồi mới kiểm tra → giờ chạy từng việc một, dừng ngay khi task cần chờ xong.
-  - [x] Realm shim: `Count`/`results[i]` tính lại truy vấn mỗi lần → cache theo phiên bản store.
-  - [x] Đo đạc: console in `[web] long frame` (>50 ms), `[web] slow background task` (>30 ms), `[web] blocking wait pumped` (>30 ms, kèm ai chờ).
-  - [x] Overlay lớn (chat, settings, news, wiki…) hoãn nạp tới khi vào MainMenu và không nạp lúc đang chơi (`OsuGame.loadComponentSingleFile`, `#if OSU_WEB`). *Chưa có trong bản AOT đã build.*
-  - [ ] **Đa luồng — đã thử, hiện bị chặn** (thử nghiệm `src/Spike.Threads`, DevServer `--coi` gửi COOP/COEP; .NET 10.0.15, emscripten 3.1.56):
-    - Không relink native: chạy được. `Main` và mọi JSExport chạy trên *deputy worker* (không phải luồng UI); JSImport từ thread pool được chuyển về luồng UI; chặn chờ trên deputy được.
-    - **Relink native + đa luồng (bắt buộc cho WebGL emscripten/IDBFS/shim) sập lúc khởi động**: `mono-threads-wasm.c:201` (stack bounds của pthread = NULL) — kể cả không có shim/cờ riêng; build đã dùng đúng `emcc-*.rsp` của pack multithread → lỗi runtime, chưa có issue/cách khắc phục.
-    - Kể cả khi hết lỗi: JSExport đồng bộ từ `requestAnimationFrame` chạy trên deputy và **không được gọi JSImport bên trong** ("Cannot call synchronous JS function from inside a synchronous call to a C# method"); WebGL nằm ở luồng UI → phải chuyển render sang worker bằng `OffscreenCanvas`, đổi toàn bộ vòng lặp/input/audio sang cơ chế bất đồng bộ. Viết lại lớn trên runtime còn thử nghiệm.
-    - Hướng tiếp: theo dõi bản vá .NET 10.x / .NET 11 rồi thử lại với `src/Spike.Threads` (bật lại `SpikeShim`/`SpikeGlFlags`).
-  - [ ] Việc nạp nền (`LoadComponentAsync`) vẫn chạy trên main thread → khựng khi nạp màn hình lớn. Hướng triệt để: .NET WASM đa luồng (`WasmEnableThreads`, cần COOP/COEP, gọi JS/WebGL phải về main thread).
-  - [ ] Decode ảnh bằng ImageSharp (managed) chậm; trình duyệt chỉ có API decode bất đồng bộ.
-- [ ] Giảm dừng hình do GC (GC trên WASM không chạy song song).
-- [ ] Màn hình tải, service worker để cache.
+    → CPU and GPU run in parallel and both stay under 12.5 ms → enough for 80 FPS, close to 120 FPS (the display's cap).
+  - Tip: in Windows Settings → Graphics, set Chrome/Edge to "High performance" to use the RTX 4070 instead of the Intel Arc.
+  - Tools: `window.__measure()`, `window.__profile(seconds)` (needs the `Document-Policy: js-profiling` header from the DevServer and the `WasmEmitSymbolMap` symbol map), `window.__setRenderScale(x)` / `?scale=`.
+- [ ] **Stutter/lag** — identified causes:
+  - [x] "Welcome" intro: the DB was lost on every page load → osu re-imported `triangles.osz` *synchronously* during the intro (freezing for seconds). Now persisted to IndexedDB, so this only happens on first launch.
+  - [x] `WaitSafely` on the web used to pump all background work before checking → it now runs one item at a time and stops as soon as the awaited task completes.
+  - [x] Realm shim: `Count`/`results[i]` re-ran the query every time → cached per store version.
+  - [x] Instrumentation: the console prints `[web] long frame` (>50 ms), `[web] slow background task` (>30 ms), `[web] blocking wait pumped` (>30 ms, with the waiter).
+  - [x] Large overlays (chat, settings, news, wiki…) are deferred until MainMenu and are not loaded during gameplay (`OsuGame.loadComponentSingleFile`, `#if OSU_WEB`). *Not in the current AOT build yet.*
+  - [ ] **Multithreading — attempted, currently blocked** (experiment in `src/Spike.Threads`, DevServer `--coi` sends COOP/COEP; .NET 10.0.15, emscripten 3.1.56):
+    - Without native relinking: works. `Main` and every JSExport run on the *deputy worker* (not the UI thread); JSImports from the thread pool are marshalled to the UI thread; blocking waits on the deputy are allowed.
+    - **Native relink + threads (required for emscripten WebGL/IDBFS/the shim) crashes at startup**: `mono-threads-wasm.c:201` (pthread stack bounds = NULL) — even without the shim or custom flags; the build uses the multithreaded pack's `emcc-*.rsp` correctly → a runtime bug with no known issue or workaround yet.
+    - Even once fixed: synchronous JSExports from `requestAnimationFrame` run on the deputy and **cannot call JSImports** ("Cannot call synchronous JS function from inside a synchronous call to a C# method"); WebGL lives on the UI thread → rendering would have to move to a worker with `OffscreenCanvas`, and the loop/input/audio would all have to become asynchronous. A large rewrite on an experimental runtime.
+    - Next step: follow .NET 10.x / .NET 11 fixes and retry with `src/Spike.Threads` (re-enable `SpikeShim`/`SpikeGlFlags`).
+  - [ ] Background loading (`LoadComponentAsync`) still runs on the main thread → hitches when large screens load. The real fix is multithreaded .NET WASM (`WasmEnableThreads`, needs COOP/COEP, JS/WebGL calls must go back to the main thread).
+  - [ ] Image decoding with ImageSharp (managed) is slow; the browser only offers asynchronous decode APIs.
+- [ ] Reduce GC pauses (GC on WASM is not concurrent).
+- [ ] Loading screen, service worker for caching.
 
-### Giai đoạn 6 — Deploy
-- [ ] Hosting tĩnh. Không cần COOP/COEP vì chạy đơn luồng.
+### Phase 6 — Deployment
+- [x] Static hosting (single-threaded, so no COOP/COEP needed). `tools/package-site.ps1` packages a build and splits files over 20 MiB so they fit static-host limits.
 
-## Rủi ro chính
-1. **Theo kịp upstream:** gom thay đổi vào các lớp trừu tượng (host, audio, storage) để dễ rebase.
-2. **Thay Realm:** phạm vi lớn, dễ phát sinh lỗi nhiều nơi.
-3. **Hiệu năng Mono WASM** với cây drawable lớn, cộng dừng hình do GC.
-4. **Bản quyền:** code MIT, nhưng `osu-resources` là CC BY-NC và thương hiệu "osu!" thuộc ppy. Chỉ dùng cá nhân/phi thương mại; không gửi điểm lên server chính thức.
+## Main risks
+1. **Keeping up with upstream:** keep changes inside abstraction layers (host, audio, storage) so they are easy to rebase.
+2. **Replacing Realm:** large scope, prone to bugs in many places.
+3. **Mono WASM performance** with large drawable trees, plus GC pauses.
+4. **Licensing:** the code is MIT, but `osu-resources` is CC BY-NC and the "osu!" trademark belongs to ppy. Personal / non-commercial use only; no score submission to the official servers.
 
-## Ghi chú
-- Một số chi tiết kiến trúc osu-framework ở trên dựa trên hiểu biết chung — cần đối chiếu lại khi clone mã nguồn ở Giai đoạn 0.
+## Notes
+- Some osu-framework architecture details above were based on general knowledge — to be cross-checked against the source after cloning in Phase 0.

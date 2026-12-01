@@ -19,15 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-Third-party components (not covered by the license above):
-
-- osu! and osu!framework (git submodules under external/, and the changes to
-  them in patches/) are Copyright (c) ppy Pty Ltd, licensed under the MIT
-  License. See external/osu/LICENCE and external/osu-framework/LICENCE.
-- osu-resources (audio, textures, fonts pulled in as a NuGet package at build
-  time) is licensed under CC BY-NC 4.0 and may not be used commercially.
-- "osu!" and the osu! logo are trademarks of ppy Pty Ltd. This project is not
-  affiliated with or endorsed by ppy.

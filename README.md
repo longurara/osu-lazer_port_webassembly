@@ -75,4 +75,4 @@ không có online, import có thể giật vài giây, bundle rất lớn (chưa
 ## Giấy phép
 
 Mã của dự án này dùng giấy phép MIT ([LICENSE](LICENSE)), giống osu! và osu!framework.
-`osu-resources` (CC BY-NC) và thương hiệu "osu!" của ppy không thuộc phạm vi giấy phép này.
+`osu-resources` (CC BY-NC) và thương hiệu "osu!" của ppy không thuộc phạm vi giấy phép này (xem [NOTICE](NOTICE)).

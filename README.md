@@ -1,28 +1,29 @@
-# osu! web (port osu!lazer sang WebAssembly)
+# osu! web (osu!lazer ported to WebAssembly)
 
-Chạy osu!lazer (C#/.NET 10) trong trình duyệt bằng .NET `browser-wasm` + WebGL2 + Web Audio.
-Kế hoạch và tiến độ chi tiết: [PLAN.md](PLAN.md).
+Runs osu!lazer (C# / .NET 10) in the browser using .NET `browser-wasm`, WebGL2 and Web Audio.
+Detailed plan and progress log (in Vietnamese): [PLAN.md](PLAN.md).
 
-> Chỉ dùng cá nhân/phi thương mại. Mã nguồn osu! là MIT, nhưng `osu-resources` là CC BY-NC và thương hiệu "osu!" thuộc ppy.
-> Bản web chạy **offline**, không kết nối server chính thức.
+> For personal / non-commercial use only. The osu! source code is MIT, but `osu-resources` is CC BY-NC and the "osu!" trademark belongs to ppy.
+> The web build runs **offline** and never connects to the official servers.
 
-## Cấu trúc
+## Layout
 
-| Thư mục | Nội dung |
+| Path | Contents |
 |---|---|
-| `external/osu`, `external/osu-framework` | Submodule gốc của ppy (tag `2026.1117.0-lazer` / `2026.1117.0`) |
-| `patches/` | Sửa đổi cho web trên 2 submodule, áp bằng `tools/apply-patches.ps1` |
-| `external/osu-framework/osu.Framework/Platform/Web/` | Host, cửa sổ (canvas), WebGL2, input, shader, bơm task cho web |
-| `external/osu-framework/osu.Framework/Audio/Web/` | Backend Web Audio (track, sample, mixer) |
-| `src/Realms.Web` | Bản thay thế Realm SDK chạy trong bộ nhớ (lưu JSON) |
-| `src/native/webgl_shim.c` | Shim emscripten: tạo context WebGL2, lấy con trỏ hàm GL |
-| `src/web/osu-web.js` | Phía JS: canvas, input, Web Audio, lấy shader, vòng lặp frame |
-| `src/osu.Web` | App osu! cho trình duyệt |
-| `src/SampleGame.Web` | App thử nghiệm của Giai đoạn 1 (box, input, âm thanh) |
-| `tools/DevServer` | Server phát triển: phục vụ file tĩnh + biên dịch shader khi thiếu |
-| `assets/shader-cache` | Shader đã biên dịch (GLSL ES 3.0), đóng gói kèm bản phát hành |
+| `external/osu`, `external/osu-framework` | Upstream ppy submodules (tags `2026.1117.0-lazer` / `2026.1117.0`) |
+| `patches/` | Web changes to both submodules, applied with `tools/apply-patches.ps1` |
+| `external/osu-framework/osu.Framework/Platform/Web/` | (after patching) Web host, canvas window, WebGL2, input, shaders, task pump |
+| `external/osu-framework/osu.Framework/Audio/Web/` | (after patching) Web Audio backend (tracks, samples, mixer) |
+| `src/Realms.Web` | In-memory drop-in replacement for the Realm SDK (persisted as JSON) |
+| `src/native/webgl_shim.c` | Emscripten shim: creates the WebGL2 context and resolves GL function pointers |
+| `src/web/osu-web.js` | JS side: canvas, input, Web Audio, shader fetching, frame loop |
+| `src/osu.Web` | The osu! browser app |
+| `src/SampleGame.Web` | Phase 1 test app (boxes, input, audio) |
+| `tools/DevServer` | Dev server: serves static files and compiles missing shaders on demand |
+| `tools/package-site.ps1` | Packages a build for static hosting (splits files over 20 MiB) |
+| `assets/shader-cache` | Precompiled shaders (GLSL ES 3.0), shipped with release builds |
 
-## Lấy mã nguồn
+## Getting the source
 
 ```powershell
 git clone --recurse-submodules https://github.com/longurara/osu-lazer_port_webassembly.git
@@ -32,16 +33,16 @@ git clone --recurse-submodules https://github.com/longurara/osu-lazer_port_webas
 ./tools/apply-patches.ps1
 ```
 
-Sau khi sửa code trong `external/`, chạy `./tools/apply-patches.ps1 -Export` để cập nhật `patches/`.
+After changing code under `external/`, run `./tools/apply-patches.ps1 -Export` to update `patches/`.
 
-## Yêu cầu
+## Requirements
 
-- .NET SDK 10 + workload `wasm-tools`:
+- .NET SDK 10 with the `wasm-tools` workload:
   ```powershell
   dotnet workload install wasm-tools
   ```
 
-## Build & chạy
+## Build and run
 
 ```powershell
 ./tools/build-web.ps1 -Mode Release
@@ -55,24 +56,24 @@ dotnet build tools/DevServer
 ./tools/DevServer/bin/Debug/net10.0/win-x64/DevServer.exe --port 5185 --shader-cache assets/shader-cache --root src/osu.Web/wwwroot --root src/osu.Web/bin/Release/net10.0/wwwroot --root src/web --root maps
 ```
 
-Mở `http://localhost:5185/`. Kéo-thả file `.osz` vào trang để nhập beatmap
-(hoặc khi dev: `?import=<tên file trong maps/>`).
+Open `http://localhost:5185/`. Drag and drop an `.osz` file onto the page to import a beatmap
+(or, during development, use `?import=<file name in maps/>`).
 
-Chế độ build:
-- `Debug`: build nhanh, chạy rất chậm (thông dịch + assert).
-- `Release`: thông dịch, đủ nhanh để thử gameplay.
-- `Aot`: `dotnet publish` có AOT (~10+ phút), nhanh nhất; xuất ra `src/osu.Web/bin/publish-aot/wwwroot`.
+Build modes:
+- `Debug`: fast to build, very slow to run (interpreter + asserts).
+- `Release`: interpreted, fast enough to try gameplay.
+- `Aot`: `dotnet publish` with AOT (10+ minutes), fastest at runtime; output goes to `src/osu.Web/bin/publish-aot/wwwroot`.
 
-Tham số URL khi dev:
-- `?import=<file>`: tự nhập beatmap từ dev server.
-- `?driver=timer`: chạy frame bằng `MessageChannel` thay vì `requestAnimationFrame` (khi tab bị ẩn/che).
+Dev URL parameters:
+- `?import=<file>`: automatically import a beatmap from the dev server.
+- `?driver=timer`: drive frames with `MessageChannel` instead of `requestAnimationFrame` (useful when the tab is hidden or covered).
 
-## Hạn chế hiện tại
+## Known limitations
 
-Xem mục "Lỗi còn lại" / các ô chưa tích trong [PLAN.md](PLAN.md): chưa có video, đổi tốc độ làm đổi cao độ,
-không có online, import có thể giật vài giây, bundle rất lớn (chưa tối ưu).
+See the "remaining issues" section and the unchecked items in [PLAN.md](PLAN.md): no video playback, changing playback speed also changes pitch,
+no online features, importing can stall for a few seconds, and the bundle is very large (not yet optimized).
 
-## Giấy phép
+## License
 
-Mã của dự án này dùng giấy phép MIT ([LICENSE](LICENSE)), giống osu! và osu!framework.
-`osu-resources` (CC BY-NC) và thương hiệu "osu!" của ppy không thuộc phạm vi giấy phép này (xem [NOTICE](NOTICE)).
+This project's code is MIT licensed ([LICENSE](LICENSE)), the same as osu! and osu!framework.
+`osu-resources` (CC BY-NC) and ppy's "osu!" trademark are not covered by this license (see [NOTICE](NOTICE)).

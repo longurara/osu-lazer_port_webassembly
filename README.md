@@ -71,3 +71,8 @@ Tham số URL khi dev:
 
 Xem mục "Lỗi còn lại" / các ô chưa tích trong [PLAN.md](PLAN.md): chưa có video, đổi tốc độ làm đổi cao độ,
 không có online, import có thể giật vài giây, bundle rất lớn (chưa tối ưu).
+
+## Giấy phép
+
+Mã của dự án này dùng giấy phép MIT ([LICENSE](LICENSE)), giống osu! và osu!framework.
+`osu-resources` (CC BY-NC) và thương hiệu "osu!" của ppy không thuộc phạm vi giấy phép này.

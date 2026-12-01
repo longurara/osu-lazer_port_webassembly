@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <WasmBuildNative>true</WasmBuildNative>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <EmccExtraLDFlags>-sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 -sGL_ENABLE_GET_PROC_ADDRESS=1 -lGL</EmccExtraLDFlags>
+    <!-- osuTK/SDL/BASS ship many P/Invokes the browser can never resolve; they are expected to fail at runtime if reached. -->
+    <NoWarn>$(NoWarn);WASM0001</NoWarn>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- AOT requires trimming; "partial" only trims assemblies that opt in (BCL), keeping reflection-heavy osu.Framework/osuTK intact. -->
+    <RunAOTCompilation>true</RunAOTCompilation>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Desktop-only native bindings: never executed in the browser, and some can't be AOT-compiled. Leave them interpreted. -->
+    <_AOT_InternalForceInterpretAssemblies Include="Vortice.D3DCompiler.dll;Vortice.DXGI.dll;Vortice.Direct3D11.dll;Vortice.DirectX.dll;Vortice.Mathematics.dll;SharpGen.Runtime.dll;SharpGen.Runtime.COM.dll" />
+    <_AOT_InternalForceInterpretAssemblies Include="alsa-sharp.dll;Commons.Music.Midi.dll;SDL2-CS.dll;SDL3-CS.dll;HidSharpCore.dll;FFmpeg.AutoGen.dll" />
+    <_AOT_InternalForceInterpretAssemblies Include="OpenTabletDriver.dll;OpenTabletDriver.Configurations.dll;OpenTabletDriver.Native.dll;OpenTabletDriver.Plugin.dll" />
+    <_AOT_InternalForceInterpretAssemblies Include="ppy.Veldrid.dll;ppy.Veldrid.MetalBindings.dll;ppy.Veldrid.OpenGLBindings.dll;ppy.Veldrid.SPIRV.dll;vk.dll;StbiSharp.dll" />
+    <_AOT_InternalForceInterpretAssemblies Include="ppy.ManagedBass.dll;ppy.ManagedBass.Fx.dll;ppy.ManagedBass.Mix.dll;ppy.ManagedBass.Wasapi.dll;nunit.framework.dll;nunit.framework.legacy.dll" />
+  </ItemGroup>
+  <ItemGroup>
+    <NativeFileReference Include="../native/webgl_shim.c" />
+    <ProjectReference Include="..\..\external\osu-framework\osu.Framework\osu.Framework.csproj" />
+  </ItemGroup>
+</Project>

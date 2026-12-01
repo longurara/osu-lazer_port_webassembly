@@ -1,0 +1,21 @@
+# build output
+bin/
+obj/
+obj-web/
+node_modules/
+
+# local test beatmaps (copyrighted content, never commit)
+maps/
+*.osz
+*.osk
+
+# editor / tooling (launch.json holds machine-specific paths)
+.vs/
+.vscode/
+.idea/
+.claude/
+*.user
+
+# OS
+Thumbs.db
+.DS_Store

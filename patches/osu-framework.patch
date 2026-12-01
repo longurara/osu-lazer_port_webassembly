@@ -1,0 +1,3127 @@
+diff --git a/osu.Framework/Audio/AudioManager.cs b/osu.Framework/Audio/AudioManager.cs
+index 9f2b0ef..c46cbe8 100644
+--- a/osu.Framework/Audio/AudioManager.cs
++++ b/osu.Framework/Audio/AudioManager.cs
+@@ -222,31 +222,35 @@ public AudioManager(AudioThread audioThread, ResourceStore<byte[]> trackStore, R
+                 return store;
+             });
+ 
+-            syncAudioDevices();
+-
+-            // check for changes in any audio devices every 1000ms (slightly expensive operation)
+-            CancellationToken token = cancelSource.Token;
+-            scheduler.AddDelayed(() =>
++            // TODO(web): BASS is unavailable in the browser; a Web Audio backend replaces device handling there.
++            if (!RuntimeInfo.IsWeb)
+             {
+-                new Thread(() =>
++                syncAudioDevices();
++
++                // check for changes in any audio devices every 1000ms (slightly expensive operation)
++                CancellationToken token = cancelSource.Token;
++                scheduler.AddDelayed(() =>
+                 {
+-                    while (!token.IsCancellationRequested)
++                    new Thread(() =>
+                     {
+-                        try
+-                        {
+-                            if (CheckForDeviceChanges(audioDevices))
+-                                syncAudioDevices();
+-                            Thread.Sleep(1000);
+-                        }
+-                        catch
++                        while (!token.IsCancellationRequested)
+                         {
++                            try
++                            {
++                                if (CheckForDeviceChanges(audioDevices))
++                                    syncAudioDevices();
++                                Thread.Sleep(1000);
++                            }
++                            catch
++                            {
++                            }
+                         }
+-                    }
+-                })
+-                {
+-                    IsBackground = true
+-                }.Start();
+-            }, 1000);
++                    })
++                    {
++                        IsBackground = true
++                    }.Start();
++                }, 1000);
++            }
+         }
+ 
+         protected override void Dispose(bool disposing)
+@@ -275,7 +279,9 @@ public AudioMixer CreateAudioMixer(string identifier = null) =>
+ 
+         private AudioMixer createAudioMixer(AudioMixer fallbackMixer, string identifier)
+         {
+-            var mixer = new BassAudioMixer(this, fallbackMixer, identifier);
++            AudioMixer mixer = RuntimeInfo.IsWeb && OperatingSystem.IsBrowser()
++                ? new Web.WebAudioMixer(fallbackMixer, identifier)
++                : new BassAudioMixer(this, fallbackMixer, identifier);
+             AddItem(mixer);
+             return mixer;
+         }
+@@ -571,6 +577,9 @@ protected virtual bool IsCurrentDeviceValid()
+ 
+         public override string ToString()
+         {
++            if (RuntimeInfo.IsWeb)
++                return $@"{GetType().ReadableName()} (Web)";
++
+             string deviceName = audioDevices.ElementAtOrDefault(Bass.CurrentDevice).Name;
+             return $@"{GetType().ReadableName()} ({deviceName ?? "Unknown"})";
+         }
+diff --git a/osu.Framework/Audio/Mixing/Bass/BassAudioMixer.cs b/osu.Framework/Audio/Mixing/Bass/BassAudioMixer.cs
+index 8b703b4..dd7bf00 100644
+--- a/osu.Framework/Audio/Mixing/Bass/BassAudioMixer.cs
++++ b/osu.Framework/Audio/Mixing/Bass/BassAudioMixer.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ using System;
+@@ -284,6 +284,10 @@ protected override void UpdateState()
+ 
+         private void createMixer()
+         {
++            // TODO(web): no BASS in the browser; mixing will be provided by a Web Audio backend.
++            if (RuntimeInfo.IsWeb)
++                return;
++
+             if (Handle != 0)
+                 ManagedBass.Bass.StreamFree(Handle);
+ 
+diff --git a/osu.Framework/Audio/Sample/SampleStore.cs b/osu.Framework/Audio/Sample/SampleStore.cs
+index 1de2115..6f9d262 100644
+--- a/osu.Framework/Audio/Sample/SampleStore.cs
++++ b/osu.Framework/Audio/Sample/SampleStore.cs
+@@ -21,7 +21,7 @@ internal class SampleStore : AudioCollectionManager<AdjustableAudioComponent>, I
+         private readonly ResourceStore<byte[]> store;
+         private readonly AudioMixer mixer;
+ 
+-        private readonly Dictionary<string, SampleBassFactory> factories = new Dictionary<string, SampleBassFactory>();
++        private readonly Dictionary<string, AudioCollectionManager<AdjustableAudioComponent>> factories = new Dictionary<string, AudioCollectionManager<AdjustableAudioComponent>>();
+ 
+         public int PlaybackConcurrency { get; set; } = Sample.DEFAULT_CONCURRENCY;
+ 
+@@ -44,21 +44,40 @@ public Sample Get(string name)
+ 
+             lock (factories)
+             {
+-                if (!factories.TryGetValue(name, out SampleBassFactory factory))
++                if (!factories.TryGetValue(name, out var factory))
+                 {
+                     this.LogIfNonBackgroundThread(name);
+ 
+                     byte[] data = store.Get(name);
+-                    factory = factories[name] = data == null ? null : new SampleBassFactory(data, name, (BassAudioMixer)mixer) { PlaybackConcurrency = { Value = PlaybackConcurrency } };
++                    factory = factories[name] = data == null ? null : createFactory(data, name);
+ 
+                     if (factory != null)
+                         AddItem(factory);
+                 }
+ 
+-                return factory?.CreateSample();
++                switch (factory)
++                {
++                    case SampleBassFactory bassFactory:
++                        return bassFactory.CreateSample();
++
++                    case Web.SampleWebFactory webFactory when OperatingSystem.IsBrowser():
++                        return webFactory.CreateSample();
++
++                    default:
++                        return null;
++                }
+             }
+         }
+ 
++        private AudioCollectionManager<AdjustableAudioComponent> createFactory(byte[] data, string name)
++        {
++            // TODO(web): BASS is unavailable in the browser; samples are decoded and played through Web Audio there.
++            if (RuntimeInfo.IsWeb && OperatingSystem.IsBrowser())
++                return new Web.SampleWebFactory(data, name) { PlaybackConcurrency = { Value = PlaybackConcurrency } };
++
++            return new SampleBassFactory(data, name, (BassAudioMixer)mixer) { PlaybackConcurrency = { Value = PlaybackConcurrency } };
++        }
++
+         public Task<Sample> GetAsync(string name, CancellationToken cancellationToken = default) =>
+             Task.Run(() => Get(name), cancellationToken);
+ 
+diff --git a/osu.Framework/Audio/Track/TrackStore.cs b/osu.Framework/Audio/Track/TrackStore.cs
+index 495e3f0..fd90c5c 100644
+--- a/osu.Framework/Audio/Track/TrackStore.cs
++++ b/osu.Framework/Audio/Track/TrackStore.cs
+@@ -47,12 +47,14 @@ public Track Get(string name)
+             if (dataStream == null)
+                 return null;
+ 
+-            TrackBass trackBass = new TrackBass(dataStream, name);
++            Track track = RuntimeInfo.IsWeb && OperatingSystem.IsBrowser()
++                ? new Web.TrackWeb(dataStream, name)
++                : new TrackBass(dataStream, name);
+ 
+-            mixer.Add(trackBass);
+-            AddItem(trackBass);
++            mixer.Add(track);
++            AddItem(track);
+ 
+-            return trackBass;
++            return track;
+         }
+ 
+         public Task<Track> GetAsync(string name, CancellationToken cancellationToken = default) =>
+diff --git a/osu.Framework/Audio/Web/SampleWeb.cs b/osu.Framework/Audio/Web/SampleWeb.cs
+new file mode 100644
+index 0000000..f79724f
+--- /dev/null
++++ b/osu.Framework/Audio/Web/SampleWeb.cs
+@@ -0,0 +1,176 @@
++// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System.Runtime.Versioning;
++using osu.Framework.Audio.Mixing;
++using osu.Framework.Audio.Sample;
++using osu.Framework.Bindables;
++using ManagedBass;
++
++namespace osu.Framework.Audio.Web
++{
++    /// <summary>
++    /// Holds one decoded Web Audio buffer shared by all <see cref="SampleWeb"/> instances of the same resource.
++    /// </summary>
++    [SupportedOSPlatform("browser")]
++    internal class SampleWebFactory : AudioCollectionManager<AdjustableAudioComponent>
++    {
++        public readonly string Name;
++
++        public readonly int BufferId;
++
++        public Bindable<int> PlaybackConcurrency { get; } = new Bindable<int>(Sample.Sample.DEFAULT_CONCURRENCY);
++
++        private bool isLoaded;
++
++        public override bool IsLoaded => isLoaded || (isLoaded = WebAudioInterop.BufferState(BufferId) == WebAudioInterop.BUFFER_READY);
++
++        public double Length => IsLoaded ? WebAudioInterop.BufferDuration(BufferId) * 1000 : 0;
++
++        public SampleWebFactory(byte[] data, string name)
++        {
++            Name = name;
++            BufferId = WebAudioInterop.CreateBuffer(data);
++        }
++
++        public Sample.Sample CreateSample() => new SampleWeb(this) { OnPlay = sample => AddItem(sample) };
++
++        protected override void Dispose(bool disposing)
++        {
++            if (!IsDisposed)
++                WebAudioInterop.DisposeBuffer(BufferId);
++
++            base.Dispose(disposing);
++        }
++    }
++
++    [SupportedOSPlatform("browser")]
++    internal sealed class SampleWeb : Sample.Sample
++    {
++        private readonly SampleWebFactory factory;
++
++        public override bool IsLoaded => factory.IsLoaded;
++
++        public override double Length => factory.Length;
++
++        public SampleWeb(SampleWebFactory factory)
++            : base(factory.Name)
++        {
++            this.factory = factory;
++            PlaybackConcurrency.BindTo(factory.PlaybackConcurrency);
++        }
++
++        protected override SampleChannel CreateChannel()
++        {
++            // Added to this sample (and bound to its adjustments) by Sample.onPlay when played.
++            return new SampleChannelWeb(factory.BufferId, Name);
++        }
++    }
++
++    [SupportedOSPlatform("browser")]
++    internal sealed class SampleChannelWeb : SampleChannel
++    {
++        private readonly int voiceId;
++
++        private bool playing;
++
++        public SampleChannelWeb(int bufferId, string name)
++            : base(name)
++        {
++            voiceId = WebAudioInterop.CreateVoice(bufferId);
++        }
++
++        public override void Play()
++        {
++            base.Play();
++
++            applyState();
++            playing = WebAudioInterop.VoicePlay(voiceId, 0, rate, Looping) >= 0;
++        }
++
++        public override void Stop()
++        {
++            base.Stop();
++
++            playing = false;
++            WebAudioInterop.VoiceStop(voiceId);
++        }
++
++        public override bool Playing => playing;
++
++        public override bool Looping
++        {
++            get => base.Looping;
++            set
++            {
++                base.Looping = value;
++                WebAudioInterop.VoiceSetLoop(voiceId, value);
++            }
++        }
++
++        private double rate => System.Math.Max(0.01, System.Math.Abs(AggregateFrequency.Value));
++
++        protected override void UpdateState()
++        {
++            base.UpdateState();
++
++            if (playing && !WebAudioInterop.VoiceIsPlaying(voiceId))
++                playing = false;
++        }
++
++        internal override void OnStateChanged()
++        {
++            base.OnStateChanged();
++            applyState();
++        }
++
++        private void applyState()
++        {
++            WebAudioInterop.VoiceSetVolume(voiceId, AggregateVolume.Value);
++            WebAudioInterop.VoiceSetPan(voiceId, AggregateBalance.Value);
++            WebAudioInterop.VoiceSetRate(voiceId, rate);
++        }
++
++        protected override AudioMixer? Mixer { get; set; }
++
++        protected override void Dispose(bool disposing)
++        {
++            if (!IsDisposed)
++                WebAudioInterop.DisposeVoice(voiceId);
++
++            base.Dispose(disposing);
++        }
++    }
++
++    /// <summary>
++    /// All web voices go straight to the audio context destination; mixer effects are not supported yet.
++    /// </summary>
++    [SupportedOSPlatform("browser")]
++    internal sealed class WebAudioMixer : AudioMixer
++    {
++        public WebAudioMixer(AudioMixer? fallbackMixer, string identifier)
++            : base(fallbackMixer, identifier)
++        {
++        }
++
++        public override void AddEffect(IEffectParameter effect, int priority = 0)
++        {
++        }
++
++        public override void RemoveEffect(IEffectParameter effect)
++        {
++        }
++
++        public override void UpdateEffect(IEffectParameter effect)
++        {
++        }
++
++        protected override void AddInternal(IAudioChannel channel)
++        {
++        }
++
++        protected override void RemoveInternal(IAudioChannel channel)
++        {
++        }
++    }
++}
+diff --git a/osu.Framework/Audio/Web/TrackWeb.cs b/osu.Framework/Audio/Web/TrackWeb.cs
+new file mode 100644
+index 0000000..4d350fa
+--- /dev/null
++++ b/osu.Framework/Audio/Web/TrackWeb.cs
+@@ -0,0 +1,308 @@
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.IO;
++using System.Runtime.Versioning;
++using System.Threading.Tasks;
++using osu.Framework.Audio.Mixing;
++using osu.Framework.Logging;
++
++namespace osu.Framework.Audio.Web
++{
++    /// <summary>
++    /// A track decoded and played through Web Audio.
++    /// </summary>
++    /// <remarks>
++    /// <para>
++    /// Tempo (speed without pitch change, e.g. DT/HT) is applied by playing a time-stretched copy of the buffer (computed once
++    /// per tempo by the page). Frequency (speed with pitch change) is applied as <c>AudioBufferSourceNode.playbackRate</c>.
++    /// </para>
++    /// <para>
++    /// The position is derived from the audio context clock and always expressed in original track time:
++    /// <c>offset + (now - startedAt) * frequency * tempo</c>.
++    /// </para>
++    /// </remarks>
++    [SupportedOSPlatform("browser")]
++    internal sealed class TrackWeb : Track.Track
++    {
++        private readonly int bufferId;
++        private readonly int voiceId;
++
++        private bool isLoaded;
++        private bool failed;
++
++        public override bool IsLoaded => isLoaded;
++
++        public override bool IsDummyDevice => false;
++
++        private bool isRunning;
++
++        // Track position (ms, original time) at the moment playback (re)started, or the paused position.
++        private double offset;
++
++        // Audio context time (s) at which playback (re)started.
++        private double startedAt;
++
++        private double frequency = 1;
++        private double tempo = 1;
++
++        // The buffer currently played: the original, or a time-stretched copy for the current tempo.
++        private int playingBufferId;
++        private double playingBufferTempo = 1;
++
++        private bool pendingStart;
++
++        public TrackWeb(Stream data, string name)
++            : base(name)
++        {
++            byte[] bytes;
++
++            using (data)
++            {
++                using var ms = new MemoryStream();
++                data.CopyTo(ms);
++                bytes = ms.ToArray();
++            }
++
++            bufferId = WebAudioInterop.CreateBuffer(bytes);
++            playingBufferId = bufferId;
++            voiceId = WebAudioInterop.CreateVoice(bufferId);
++        }
++
++        private void checkLoaded()
++        {
++            if (isLoaded || failed)
++                return;
++
++            switch (WebAudioInterop.BufferState(bufferId))
++            {
++                case WebAudioInterop.BUFFER_READY:
++                    Length = WebAudioInterop.BufferDuration(bufferId) * 1000;
++                    isLoaded = true;
++
++                    applyVolume();
++                    selectBufferForTempo();
++
++                    if (pendingStart)
++                    {
++                        pendingStart = false;
++                        startPlayback();
++                    }
++
++                    break;
++
++                case WebAudioInterop.BUFFER_LOADING:
++                    break;
++
++                default:
++                    failed = true;
++                    Logger.Log($"Track {Name} could not be decoded by the browser.", level: LogLevel.Important);
++                    RaiseFailed();
++                    break;
++            }
++        }
++
++        protected override void UpdateState()
++        {
++            base.UpdateState();
++
++            checkLoaded();
++            refreshOutputLatency();
++
++            if (!isRunning)
++                return;
++
++            // The source node stops on its own at the end of the buffer.
++            if (CurrentTime >= Length || !WebAudioInterop.VoiceIsPlaying(voiceId))
++            {
++                if (Looping)
++                {
++                    offset = RestartPoint;
++                    startPlayback();
++                }
++                else
++                {
++                    isRunning = false;
++                    offset = Length;
++                    RaiseCompleted();
++                }
++            }
++        }
++
++        public override double CurrentTime
++        {
++            get
++            {
++                if (!isRunning)
++                    return offset;
++
++                // Report what is being *heard*: audio scheduled now reaches the speakers after the output latency.
++                // Clamped so time holds (rather than going backwards) until the first scheduled audio is audible.
++                double elapsed = Math.Max(0, WebAudioInterop.NowThisFrame - startedAt - outputLatency) * 1000 * frequency * playingBufferTempo;
++                return Math.Clamp(offset + elapsed, 0, Length);
++            }
++        }
++
++        private static double outputLatency;
++        private static double lastLatencyQuery = double.MinValue;
++
++        /// <summary>
++        /// Refreshes the cached output latency (it can change, e.g. when switching to Bluetooth output), at most once a second.
++        /// </summary>
++        private static void refreshOutputLatency()
++        {
++            double now = WebAudioInterop.Now();
++
++            if (now - lastLatencyQuery < 1)
++                return;
++
++            lastLatencyQuery = now;
++            outputLatency = Math.Clamp(WebAudioInterop.OutputLatency(), 0, 0.5);
++        }
++
++        public override bool IsRunning => isRunning || pendingStart;
++
++        public override bool HasCompleted => IsLoaded && !IsRunning && CurrentTime >= Length;
++
++        public override void Start()
++        {
++            if (IsDisposed)
++                return;
++
++            checkLoaded();
++
++            if (!isLoaded)
++            {
++                pendingStart = true;
++                return;
++            }
++
++            if (isRunning || offset >= Length)
++                return;
++
++            startPlayback();
++        }
++
++        private void startPlayback()
++        {
++            // Offsets into a stretched buffer are in stretched time.
++            double bufferOffset = offset / 1000 / playingBufferTempo;
++            double when = WebAudioInterop.VoicePlay(voiceId, bufferOffset, frequency, false);
++
++            if (when < 0)
++                return;
++
++            startedAt = when;
++            isRunning = true;
++        }
++
++        public override void Stop()
++        {
++            pendingStart = false;
++
++            if (!isRunning)
++                return;
++
++            offset = CurrentTime;
++            isRunning = false;
++            WebAudioInterop.VoiceStop(voiceId);
++        }
++
++        public override bool Seek(double seek)
++        {
++            checkLoaded();
++
++            double clamped = Math.Clamp(seek, 0, isLoaded ? Length : double.MaxValue);
++            offset = clamped;
++
++            if (isRunning)
++                startPlayback();
++
++            return clamped == seek;
++        }
++
++        public override Task<bool> SeekAsync(double seek) => Task.FromResult(Seek(seek));
++
++        public override Task StartAsync()
++        {
++            Start();
++            return Task.CompletedTask;
++        }
++
++        public override Task StopAsync()
++        {
++            Stop();
++            return Task.CompletedTask;
++        }
++
++        internal override void OnStateChanged()
++        {
++            base.OnStateChanged();
++
++            double newFrequency = Math.Max(0.01, Math.Abs(AggregateFrequency.Value));
++            double newTempo = Math.Max(0.05, Math.Abs(AggregateTempo.Value));
++
++            if (newFrequency != frequency || newTempo != tempo)
++            {
++                // Rebase the clock so position stays continuous across the change.
++                if (isRunning)
++                {
++                    offset = CurrentTime;
++                    startedAt = WebAudioInterop.NowThisFrame;
++                }
++
++                bool tempoChanged = newTempo != tempo;
++
++                frequency = newFrequency;
++                tempo = newTempo;
++
++                if (tempoChanged && selectBufferForTempo() && isRunning)
++                    startPlayback();
++                else
++                    WebAudioInterop.VoiceSetRate(voiceId, frequency);
++            }
++
++            applyVolume();
++        }
++
++        /// <summary>
++        /// Points the voice at the buffer matching the current tempo.
++        /// </summary>
++        /// <returns>Whether the buffer changed.</returns>
++        private bool selectBufferForTempo()
++        {
++            if (!isLoaded || Math.Abs(tempo - playingBufferTempo) < 1e-3)
++                return false;
++
++            int stretched = WebAudioInterop.StretchedBuffer(bufferId, tempo);
++
++            if (stretched < 0)
++                return false;
++
++            playingBufferId = stretched;
++            playingBufferTempo = tempo;
++            WebAudioInterop.VoiceSetBuffer(voiceId, playingBufferId);
++            return true;
++        }
++
++        private void applyVolume()
++        {
++            WebAudioInterop.VoiceSetVolume(voiceId, AggregateVolume.Value);
++            WebAudioInterop.VoiceSetPan(voiceId, AggregateBalance.Value);
++        }
++
++        protected override AudioMixer? Mixer { get; set; }
++
++        protected override void Dispose(bool disposing)
++        {
++            if (!IsDisposed)
++            {
++                WebAudioInterop.DisposeVoice(voiceId);
++                WebAudioInterop.DisposeBuffer(bufferId);
++            }
++
++            base.Dispose(disposing);
++        }
++    }
++}
+diff --git a/osu.Framework/Audio/Web/WebAudioInterop.cs b/osu.Framework/Audio/Web/WebAudioInterop.cs
+new file mode 100644
+index 0000000..3fe424e
+--- /dev/null
++++ b/osu.Framework/Audio/Web/WebAudioInterop.cs
+@@ -0,0 +1,92 @@
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.Runtime.InteropServices.JavaScript;
++using System.Runtime.Versioning;
++
++namespace osu.Framework.Audio.Web
++{
++    /// <summary>
++    /// Calls into the page's Web Audio backend (<c>globalThis.osuWeb.audio</c>, see <c>osu-web.js</c>).
++    /// </summary>
++    [SupportedOSPlatform("browser")]
++    internal static partial class WebAudioInterop
++    {
++        public const int BUFFER_LOADING = 0;
++        public const int BUFFER_READY = 1;
++
++        [JSImport("globalThis.osuWeb.audio.now")]
++        public static partial double Now();
++
++        private static double cachedNow;
++        private static long cachedFrame = -1;
++
++        /// <summary>
++        /// The audio context time, read from JS at most once per host frame (clocks query it many times per frame).
++        /// </summary>
++        public static double NowThisFrame
++        {
++            get
++            {
++                long frame = Platform.WebGameHost.FrameIndex;
++
++                if (frame != cachedFrame)
++                {
++                    cachedNow = Now();
++                    cachedFrame = frame;
++                }
++
++                return cachedNow;
++            }
++        }
++
++        [JSImport("globalThis.osuWeb.audio.outputLatency")]
++        public static partial double OutputLatency();
++
++        [JSImport("globalThis.osuWeb.audio.createBuffer")]
++        public static partial int CreateBuffer([JSMarshalAs<JSType.MemoryView>] Span<byte> data);
++
++        [JSImport("globalThis.osuWeb.audio.bufferState")]
++        public static partial int BufferState(int id);
++
++        [JSImport("globalThis.osuWeb.audio.bufferDuration")]
++        public static partial double BufferDuration(int id);
++
++        [JSImport("globalThis.osuWeb.audio.stretchedBuffer")]
++        public static partial int StretchedBuffer(int id, double tempo);
++
++        [JSImport("globalThis.osuWeb.audio.voiceSetBuffer")]
++        public static partial void VoiceSetBuffer(int voiceId, int bufferId);
++
++        [JSImport("globalThis.osuWeb.audio.disposeBuffer")]
++        public static partial void DisposeBuffer(int id);
++
++        [JSImport("globalThis.osuWeb.audio.createVoice")]
++        public static partial int CreateVoice(int bufferId);
++
++        [JSImport("globalThis.osuWeb.audio.voicePlay")]
++        public static partial double VoicePlay(int id, double offsetSeconds, double rate, bool loop);
++
++        [JSImport("globalThis.osuWeb.audio.voiceStop")]
++        public static partial void VoiceStop(int id);
++
++        [JSImport("globalThis.osuWeb.audio.voiceIsPlaying")]
++        public static partial bool VoiceIsPlaying(int id);
++
++        [JSImport("globalThis.osuWeb.audio.voiceSetVolume")]
++        public static partial void VoiceSetVolume(int id, double volume);
++
++        [JSImport("globalThis.osuWeb.audio.voiceSetPan")]
++        public static partial void VoiceSetPan(int id, double pan);
++
++        [JSImport("globalThis.osuWeb.audio.voiceSetRate")]
++        public static partial void VoiceSetRate(int id, double rate);
++
++        [JSImport("globalThis.osuWeb.audio.voiceSetLoop")]
++        public static partial void VoiceSetLoop(int id, bool loop);
++
++        [JSImport("globalThis.osuWeb.audio.disposeVoice")]
++        public static partial void DisposeVoice(int id);
++    }
++}
+diff --git a/osu.Framework/Extensions/ExtensionMethods.cs b/osu.Framework/Extensions/ExtensionMethods.cs
+index c8072a2..ad72eaf 100644
+--- a/osu.Framework/Extensions/ExtensionMethods.cs
++++ b/osu.Framework/Extensions/ExtensionMethods.cs
+@@ -269,13 +269,19 @@ public static string ComputeSHA2Hash(this Stream stream)
+         public static string ComputeMD5Hash(this Stream stream)
+         {
+             stream.Seek(0, SeekOrigin.Begin);
+-            string hash = Convert.ToHexStringLower(MD5.HashData(stream));
++            string hash = Convert.ToHexStringLower(RuntimeInfo.IsWeb ? ManagedMD5.HashData(stream) : MD5.HashData(stream));
+             stream.Seek(0, SeekOrigin.Begin);
+ 
+             return hash;
+         }
+ 
+-        public static string ComputeMD5Hash(this string input) => Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(input)));
++        public static string ComputeMD5Hash(this string input)
++        {
++            byte[] bytes = Encoding.UTF8.GetBytes(input);
++
++            // MD5 is not provided by the browser runtime.
++            return Convert.ToHexStringLower(RuntimeInfo.IsWeb ? ManagedMD5.HashData(bytes) : MD5.HashData(bytes));
++        }
+ 
+         /// <summary>
+         /// Standardise the path string using '/' as directory separator.
+diff --git a/osu.Framework/Extensions/ManagedMD5.cs b/osu.Framework/Extensions/ManagedMD5.cs
+new file mode 100644
+index 0000000..b2ed9e5
+--- /dev/null
++++ b/osu.Framework/Extensions/ManagedMD5.cs
+@@ -0,0 +1,165 @@
++// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.Buffers;
++using System.Buffers.Binary;
++using System.IO;
++using System.Numerics;
++
++namespace osu.Framework.Extensions
++{
++    /// <summary>
++    /// A managed MD5 (RFC 1321) implementation, used where the platform does not provide one (e.g. browser WebAssembly).
++    /// MD5 is only used for content identification here, never for security.
++    /// </summary>
++    internal sealed class ManagedMD5
++    {
++        private static readonly int[] shifts =
++        {
++            7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
++            5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
++            4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
++            6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
++        };
++
++        private static readonly uint[] k = createConstants();
++
++        private static uint[] createConstants()
++        {
++            uint[] result = new uint[64];
++            for (int i = 0; i < 64; i++)
++                result[i] = (uint)(long)Math.Floor(Math.Abs(Math.Sin(i + 1)) * 4294967296.0);
++            return result;
++        }
++
++        private uint a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
++        private readonly byte[] pending = new byte[64];
++        private int pendingLength;
++        private long totalLength;
++
++        public static byte[] HashData(ReadOnlySpan<byte> data)
++        {
++            var md5 = new ManagedMD5();
++            md5.Append(data);
++            return md5.Finish();
++        }
++
++        public static byte[] HashData(Stream stream)
++        {
++            var md5 = new ManagedMD5();
++            byte[] buffer = ArrayPool<byte>.Shared.Rent(81920);
++
++            try
++            {
++                int read;
++                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
++                    md5.Append(buffer.AsSpan(0, read));
++            }
++            finally
++            {
++                ArrayPool<byte>.Shared.Return(buffer);
++            }
++
++            return md5.Finish();
++        }
++
++        public void Append(ReadOnlySpan<byte> data)
++        {
++            totalLength += data.Length;
++
++            if (pendingLength > 0)
++            {
++                int take = Math.Min(64 - pendingLength, data.Length);
++                data[..take].CopyTo(pending.AsSpan(pendingLength));
++                pendingLength += take;
++                data = data[take..];
++
++                if (pendingLength < 64)
++                    return;
++
++                processBlock(pending);
++                pendingLength = 0;
++            }
++
++            while (data.Length >= 64)
++            {
++                processBlock(data[..64]);
++                data = data[64..];
++            }
++
++            data.CopyTo(pending);
++            pendingLength = data.Length;
++        }
++
++        public byte[] Finish()
++        {
++            long bitLength = totalLength * 8;
++
++            Span<byte> padding = stackalloc byte[128];
++            padding.Clear();
++            padding[0] = 0x80;
++
++            int padLength = pendingLength < 56 ? 56 - pendingLength : 120 - pendingLength;
++            BinaryPrimitives.WriteInt64LittleEndian(padding.Slice(padLength, 8), bitLength);
++
++            long savedLength = totalLength;
++            Append(padding[..(padLength + 8)]);
++            totalLength = savedLength;
++
++            byte[] result = new byte[16];
++            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(0), a0);
++            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(4), b0);
++            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(8), c0);
++            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(12), d0);
++            return result;
++        }
++
++        private void processBlock(ReadOnlySpan<byte> block)
++        {
++            Span<uint> m = stackalloc uint[16];
++            for (int i = 0; i < 16; i++)
++                m[i] = BinaryPrimitives.ReadUInt32LittleEndian(block.Slice(i * 4, 4));
++
++            uint a = a0, b = b0, c = c0, d = d0;
++
++            for (int i = 0; i < 64; i++)
++            {
++                uint f;
++                int g;
++
++                if (i < 16)
++                {
++                    f = (b & c) | (~b & d);
++                    g = i;
++                }
++                else if (i < 32)
++                {
++                    f = (d & b) | (~d & c);
++                    g = (5 * i + 1) % 16;
++                }
++                else if (i < 48)
++                {
++                    f = b ^ c ^ d;
++                    g = (3 * i + 5) % 16;
++                }
++                else
++                {
++                    f = c ^ (b | ~d);
++                    g = (7 * i) % 16;
++                }
++
++                f = f + a + k[i] + m[g];
++                a = d;
++                d = c;
++                c = b;
++                b += BitOperations.RotateLeft(f, shifts[i]);
++            }
++
++            a0 += a;
++            b0 += b;
++            c0 += c;
++            d0 += d;
++        }
++    }
++}
+diff --git a/osu.Framework/Extensions/TaskExtensions.cs b/osu.Framework/Extensions/TaskExtensions.cs
+index 7f27bb3..e63551a 100644
+--- a/osu.Framework/Extensions/TaskExtensions.cs
++++ b/osu.Framework/Extensions/TaskExtensions.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ using System;
+@@ -18,6 +18,9 @@ public static void WaitSafely(this Task task)
+             if (!isWaitingValid(task))
+                 throw new InvalidOperationException($"Can't use {nameof(WaitSafely)} from inside an async operation.");
+ 
++            // Single-threaded browser runtime: run the queued work ourselves, as nothing else will while we block.
++            Platform.Web.WebTaskPump.RunUntilCompleted(task);
++
+ #pragma warning disable RS0030
+             task.Wait();
+ #pragma warning restore RS0030
+@@ -35,6 +38,8 @@ public static T GetResultSafely<T>(this Task<T> task)
+             if (!task.IsCompleted && !isWaitingValid(task))
+                 throw new InvalidOperationException($"Can't use {nameof(GetResultSafely)} from inside an async operation.");
+ 
++            Platform.Web.WebTaskPump.RunUntilCompleted(task);
++
+ #pragma warning disable RS0030
+             return task.Result;
+ #pragma warning restore RS0030
+diff --git a/osu.Framework/Graphics/Containers/CompositeDrawable.cs b/osu.Framework/Graphics/Containers/CompositeDrawable.cs
+index a5a6fde..0a2033e 100644
+--- a/osu.Framework/Graphics/Containers/CompositeDrawable.cs
++++ b/osu.Framework/Graphics/Containers/CompositeDrawable.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ #nullable disable
+@@ -15,6 +15,7 @@
+ using osuTK.Graphics;
+ using osu.Framework.Graphics.Shaders;
+ using osu.Framework.Extensions.IEnumerableExtensions;
++using osu.Framework.Extensions.TypeExtensions;
+ using osu.Framework.Graphics.Colour;
+ using osu.Framework.Allocation;
+ using osu.Framework.Graphics.Transforms;
+@@ -239,7 +240,19 @@ private void loadComponents<TLoadable>(List<TLoadable> components, IReadOnlyDepe
+                 if (cancellation.IsCancellationRequested)
+                     break;
+ 
+-                if (!components[i].LoadFromAsync(Clock, dependencies, isDirectAsyncContext))
++                long loadStart = RuntimeInfo.IsWeb ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
++
++                bool loaded = components[i].LoadFromAsync(Clock, dependencies, isDirectAsyncContext);
++
++                // Diagnostics for the single-threaded web runtime, where async loads block the frame.
++                if (RuntimeInfo.IsWeb && isDirectAsyncContext)
++                {
++                    double ms = System.Diagnostics.Stopwatch.GetElapsedTime(loadStart).TotalMilliseconds;
++                    if (ms > 30)
++                        Console.WriteLine($"[web] async load of {components[i].GetType().ReadableName()} took {ms:0} ms");
++                }
++
++                if (!loaded)
+                 {
+                     LoadingComponentsLogger.Remove(components[i]);
+                     components.Remove(components[i--]);
+diff --git a/osu.Framework/Graphics/OpenGL/GL.cs b/osu.Framework/Graphics/OpenGL/GL.cs
+new file mode 100644
+index 0000000..41b3f2f
+--- /dev/null
++++ b/osu.Framework/Graphics/OpenGL/GL.cs
+@@ -0,0 +1,466 @@
++// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.Runtime.CompilerServices;
++using System.Runtime.InteropServices;
++using osuTK;
++using osuTK.Graphics;
++using osuTK.Graphics.ES30;
++using TKGL = osuTK.Graphics.ES30.GL;
++
++namespace osu.Framework.Graphics.OpenGL
++{
++    /// <summary>
++    /// The GL entry point used by the GL renderer. Code in <c>osu.Framework.Graphics.OpenGL.*</c> resolves <c>GL</c> to this class
++    /// (enclosing-namespace types take precedence over <c>using osuTK.Graphics.ES30</c>).
++    /// </summary>
++    /// <remarks>
++    /// On desktop every call forwards to osuTK. In the browser, osuTK's function-pointer (calli) bindings can't be AOT-compiled by
++    /// Mono's LLVM-only AOT and fall back to the interpreter on every call, which dominated frame time; hot calls there go through
++    /// direct P/Invokes to emscripten's WebGL implementation instead (statically linked, AOT-friendly).
++    /// Rarely used calls (setup, shaders, queries) always forward to osuTK.
++    /// </remarks>
++    internal static unsafe class GL
++    {
++        private static readonly bool web = RuntimeInfo.IsWeb;
++
++        #region Hot path (direct on web)
++
++        public static void BindBuffer(BufferTarget target, int buffer)
++        {
++            if (web) Native.glBindBuffer((int)target, buffer);
++            else TKGL.BindBuffer(target, buffer);
++        }
++
++        public static void BufferData(BufferTarget target, IntPtr size, ushort[] data, BufferUsageHint usage)
++        {
++            if (web)
++            {
++                fixed (ushort* p = data)
++                    Native.glBufferData((int)target, size, p, (int)usage);
++            }
++            else TKGL.BufferData(target, size, data, usage);
++        }
++
++        public static void BufferData<T>(BufferTarget target, IntPtr size, ref T data, BufferUsageHint usage)
++            where T : struct
++        {
++            if (web) Native.glBufferData((int)target, size, Unsafe.AsPointer(ref data), (int)usage);
++            else TKGL.BufferData(target, size, ref data, usage);
++        }
++
++        public static void BufferData<T>(BufferTarget target, int size, ref T data, BufferUsageHint usage)
++            where T : struct
++        {
++            if (web) Native.glBufferData((int)target, size, Unsafe.AsPointer(ref data), (int)usage);
++            else TKGL.BufferData(target, size, ref data, usage);
++        }
++
++        public static void BufferSubData<T>(BufferTarget target, IntPtr offset, IntPtr size, ref T data)
++            where T : struct
++        {
++            if (web) Native.glBufferSubData((int)target, offset, size, Unsafe.AsPointer(ref data));
++            else TKGL.BufferSubData(target, offset, size, ref data);
++        }
++
++        public static void BufferSubData<T>(BufferTarget target, int offset, int size, ref T data)
++            where T : struct
++        {
++            if (web) Native.glBufferSubData((int)target, offset, size, Unsafe.AsPointer(ref data));
++            else TKGL.BufferSubData(target, offset, size, ref data);
++        }
++
++        public static void DrawElements(PrimitiveType mode, int count, DrawElementsType type, int offset)
++        {
++            if (web) Native.glDrawElements((int)mode, count, (int)type, offset);
++            else TKGL.DrawElements(mode, count, type, offset);
++        }
++
++        public static void BindVertexArray(int array)
++        {
++            if (web) Native.glBindVertexArray(array);
++            else TKGL.BindVertexArray(array);
++        }
++
++        public static void UseProgram(int program)
++        {
++            if (web) Native.glUseProgram(program);
++            else TKGL.UseProgram(program);
++        }
++
++        public static void Uniform1(int location, int v0)
++        {
++            if (web) Native.glUniform1i(location, v0);
++            else TKGL.Uniform1(location, v0);
++        }
++
++        public static void Uniform1(int location, float v0)
++        {
++            if (web) Native.glUniform1f(location, v0);
++            else TKGL.Uniform1(location, v0);
++        }
++
++        public static void Uniform2(int location, ref Vector2 vector)
++        {
++            if (web) Native.glUniform2fv(location, 1, Unsafe.AsPointer(ref vector));
++            else TKGL.Uniform2(location, ref vector);
++        }
++
++        public static void Uniform3(int location, ref Vector3 vector)
++        {
++            if (web) Native.glUniform3fv(location, 1, Unsafe.AsPointer(ref vector));
++            else TKGL.Uniform3(location, ref vector);
++        }
++
++        public static void Uniform4(int location, ref Vector4 vector)
++        {
++            if (web) Native.glUniform4fv(location, 1, Unsafe.AsPointer(ref vector));
++            else TKGL.Uniform4(location, ref vector);
++        }
++
++        public static void UniformMatrix2(int location, bool transpose, ref Matrix2 matrix)
++        {
++            if (web) Native.glUniformMatrix2fv(location, 1, (byte)(transpose ? 1 : 0), Unsafe.AsPointer(ref matrix));
++            else TKGL.UniformMatrix2(location, transpose, ref matrix);
++        }
++
++        public static void UniformMatrix3(int location, bool transpose, ref Matrix3 matrix)
++        {
++            if (web) Native.glUniformMatrix3fv(location, 1, (byte)(transpose ? 1 : 0), Unsafe.AsPointer(ref matrix));
++            else TKGL.UniformMatrix3(location, transpose, ref matrix);
++        }
++
++        public static void UniformMatrix4(int location, bool transpose, ref Matrix4 matrix)
++        {
++            if (web) Native.glUniformMatrix4fv(location, 1, (byte)(transpose ? 1 : 0), Unsafe.AsPointer(ref matrix));
++            else TKGL.UniformMatrix4(location, transpose, ref matrix);
++        }
++
++        public static void ActiveTexture(TextureUnit texture)
++        {
++            if (web) Native.glActiveTexture((int)texture);
++            else TKGL.ActiveTexture(texture);
++        }
++
++        public static void BindTexture(TextureTarget target, int texture)
++        {
++            if (web) Native.glBindTexture((int)target, texture);
++            else TKGL.BindTexture(target, texture);
++        }
++
++        public static void Enable(EnableCap cap)
++        {
++            if (web) Native.glEnable((int)cap);
++            else TKGL.Enable(cap);
++        }
++
++        public static void Disable(EnableCap cap)
++        {
++            if (web) Native.glDisable((int)cap);
++            else TKGL.Disable(cap);
++        }
++
++        public static void BlendEquationSeparate(BlendEquationMode modeRgb, BlendEquationMode modeAlpha)
++        {
++            if (web) Native.glBlendEquationSeparate((int)modeRgb, (int)modeAlpha);
++            else TKGL.BlendEquationSeparate(modeRgb, modeAlpha);
++        }
++
++        public static void BlendFuncSeparate(BlendingFactorSrc srcRgb, BlendingFactorDest dstRgb, BlendingFactorSrc srcAlpha, BlendingFactorDest dstAlpha)
++        {
++            if (web) Native.glBlendFuncSeparate((int)srcRgb, (int)dstRgb, (int)srcAlpha, (int)dstAlpha);
++            else TKGL.BlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);
++        }
++
++        public static void ColorMask(bool red, bool green, bool blue, bool alpha)
++        {
++            if (web) Native.glColorMask(b(red), b(green), b(blue), b(alpha));
++            else TKGL.ColorMask(red, green, blue, alpha);
++        }
++
++        public static void Viewport(int x, int y, int width, int height)
++        {
++            if (web) Native.glViewport(x, y, width, height);
++            else TKGL.Viewport(x, y, width, height);
++        }
++
++        public static void Scissor(int x, int y, int width, int height)
++        {
++            if (web) Native.glScissor(x, y, width, height);
++            else TKGL.Scissor(x, y, width, height);
++        }
++
++        public static void DepthFunc(DepthFunction func)
++        {
++            if (web) Native.glDepthFunc((int)func);
++            else TKGL.DepthFunc(func);
++        }
++
++        public static void DepthMask(bool flag)
++        {
++            if (web) Native.glDepthMask(b(flag));
++            else TKGL.DepthMask(flag);
++        }
++
++        public static void StencilFunc(StencilFunction func, int @ref, int mask)
++        {
++            if (web) Native.glStencilFunc((int)func, @ref, mask);
++            else TKGL.StencilFunc(func, @ref, mask);
++        }
++
++        public static void StencilOp(StencilOp fail, StencilOp zfail, StencilOp zpass)
++        {
++            if (web) Native.glStencilOp((int)fail, (int)zfail, (int)zpass);
++            else TKGL.StencilOp(fail, zfail, zpass);
++        }
++
++        public static void BindFramebuffer(FramebufferTarget target, int framebuffer)
++        {
++            if (web) Native.glBindFramebuffer((int)target, framebuffer);
++            else TKGL.BindFramebuffer(target, framebuffer);
++        }
++
++        public static void ClearColor(Color4 color)
++        {
++            if (web) Native.glClearColor(color.R, color.G, color.B, color.A);
++            else TKGL.ClearColor(color);
++        }
++
++        public static void ClearDepth(float depth)
++        {
++            if (web) Native.glClearDepthf(depth);
++            else TKGL.ClearDepth(depth);
++        }
++
++        public static void ClearStencil(int s)
++        {
++            if (web) Native.glClearStencil(s);
++            else TKGL.ClearStencil(s);
++        }
++
++        public static void Clear(ClearBufferMask mask)
++        {
++            if (web) Native.glClear((int)mask);
++            else TKGL.Clear(mask);
++        }
++
++        public static void BindBufferBase(BufferRangeTarget target, int index, int buffer)
++        {
++            if (web) Native.glBindBufferBase((int)target, index, buffer);
++            else TKGL.BindBufferBase(target, index, buffer);
++        }
++
++        public static void UniformBlockBinding(int program, int uniformBlockIndex, int uniformBlockBinding)
++        {
++            if (web) Native.glUniformBlockBinding(program, uniformBlockIndex, uniformBlockBinding);
++            else TKGL.UniformBlockBinding(program, uniformBlockIndex, uniformBlockBinding);
++        }
++
++        public static void TexParameter(TextureTarget target, TextureParameterName pname, int param)
++        {
++            if (web) Native.glTexParameteri((int)target, (int)pname, param);
++            else TKGL.TexParameter(target, pname, param);
++        }
++
++        public static void TexImage2D(TextureTarget2d target, int level, TextureComponentCount internalformat, int width, int height, int border, PixelFormat format, PixelType type,
++                                      IntPtr pixels)
++        {
++            if (web) Native.glTexImage2D((int)target, level, (int)internalformat, width, height, border, (int)format, (int)type, (void*)pixels);
++            else TKGL.TexImage2D(target, level, internalformat, width, height, border, format, type, pixels);
++        }
++
++        public static void TexImage2D<T>(TextureTarget2d target, int level, TextureComponentCount internalformat, int width, int height, int border, PixelFormat format, PixelType type,
++                                         ref T pixels)
++            where T : struct
++        {
++            if (web) Native.glTexImage2D((int)target, level, (int)internalformat, width, height, border, (int)format, (int)type, Unsafe.AsPointer(ref pixels));
++            else TKGL.TexImage2D(target, level, internalformat, width, height, border, format, type, ref pixels);
++        }
++
++        public static void TexSubImage2D(TextureTarget2d target, int level, int xoffset, int yoffset, int width, int height, PixelFormat format, PixelType type, IntPtr pixels)
++        {
++            if (web) Native.glTexSubImage2D((int)target, level, xoffset, yoffset, width, height, (int)format, (int)type, (void*)pixels);
++            else TKGL.TexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
++        }
++
++        public static void PixelStore(PixelStoreParameter pname, int param)
++        {
++            if (web) Native.glPixelStorei((int)pname, param);
++            else TKGL.PixelStore(pname, param);
++        }
++
++        public static void GenerateMipmap(TextureTarget target)
++        {
++            if (web) Native.glGenerateMipmap((int)target);
++            else TKGL.GenerateMipmap(target);
++        }
++
++        public static void Hint(HintTarget target, HintMode mode)
++        {
++            if (web) Native.glHint((int)target, (int)mode);
++            else TKGL.Hint(target, mode);
++        }
++
++        public static void EnableVertexAttribArray(int index)
++        {
++            if (web) Native.glEnableVertexAttribArray(index);
++            else TKGL.EnableVertexAttribArray(index);
++        }
++
++        public static void VertexAttribPointer(int index, int size, VertexAttribPointerType type, bool normalized, int stride, nint offset)
++        {
++            if (web) Native.glVertexAttribPointer(index, size, (int)type, b(normalized), stride, offset);
++            else TKGL.VertexAttribPointer(index, size, type, normalized, stride, offset);
++        }
++
++        public static void VertexAttribIPointer(int index, int size, VertexAttribIntegerType type, int stride, nint offset)
++        {
++            if (web) Native.glVertexAttribIPointer(index, size, (int)type, stride, offset);
++            else TKGL.VertexAttribIPointer(index, size, type, stride, offset);
++        }
++
++        private static byte b(bool value) => (byte)(value ? 1 : 0);
++
++        #endregion
++
++        #region Setup / rarely used (always osuTK)
++
++        public static int GenFramebuffer() => TKGL.GenFramebuffer();
++
++        public static void FramebufferTexture2D(FramebufferTarget target, FramebufferAttachment attachment, TextureTarget2d textarget, int texture, int level)
++            => TKGL.FramebufferTexture2D(target, attachment, textarget, texture, level);
++
++        public static void GenBuffers(int n, out int buffers) => TKGL.GenBuffers(n, out buffers);
++
++        public static int GenBuffer() => TKGL.GenBuffer();
++
++        public static void DeleteBuffer(int buffer) => TKGL.DeleteBuffer(buffer);
++
++        public static int GenRenderbuffer() => TKGL.GenRenderbuffer();
++
++        public static void BindRenderbuffer(RenderbufferTarget target, int renderbuffer) => TKGL.BindRenderbuffer(target, renderbuffer);
++
++        public static void RenderbufferStorage(RenderbufferTarget target, RenderbufferInternalFormat internalformat, int width, int height)
++            => TKGL.RenderbufferStorage(target, internalformat, width, height);
++
++        public static void FramebufferRenderbuffer(FramebufferTarget target, FramebufferAttachment attachment, RenderbufferTarget renderbuffertarget, int renderbuffer)
++            => TKGL.FramebufferRenderbuffer(target, attachment, renderbuffertarget, renderbuffer);
++
++        public static void InvalidateFramebuffer(FramebufferTarget target, int numAttachments, ref FramebufferAttachment attachments)
++            => TKGL.InvalidateFramebuffer(target, numAttachments, ref attachments);
++
++        public static void DeleteRenderbuffer(int renderbuffer) => TKGL.DeleteRenderbuffer(renderbuffer);
++
++        public static int GenVertexArray() => TKGL.GenVertexArray();
++
++        public static void DeleteVertexArray(int array) => TKGL.DeleteVertexArray(array);
++
++        public static string GetString(StringName name) => TKGL.GetString(name);
++
++        public static string GetString(StringNameIndexed name, int index) => TKGL.GetString(name, index);
++
++        public static int GetInteger(GetPName pname) => TKGL.GetInteger(pname);
++
++#pragma warning disable CS0618
++        public static void GetInteger(All pname, out int data) => TKGL.GetInteger(pname, out data);
++#pragma warning restore CS0618
++
++        public static void Finish() => TKGL.Finish();
++
++        public static void DeleteFramebuffer(int framebuffer) => TKGL.DeleteFramebuffer(framebuffer);
++
++        public static void ReadPixels<T>(int x, int y, int width, int height, PixelFormat format, PixelType type, ref T pixels)
++            where T : struct
++            => TKGL.ReadPixels(x, y, width, height, format, type, ref pixels);
++
++        public static void AttachShader(int program, int shader) => TKGL.AttachShader(program, shader);
++
++        public static void LinkProgram(int program) => TKGL.LinkProgram(program);
++
++        public static void GetProgram(int program, GetProgramParameterName pname, out int @params) => TKGL.GetProgram(program, pname, out @params);
++
++        public static void DetachShader(int program, int shader) => TKGL.DetachShader(program, shader);
++
++        public static int GetUniformLocation(int program, string name) => TKGL.GetUniformLocation(program, name);
++
++        public static int GetUniformBlockIndex(int program, string uniformBlockName) => TKGL.GetUniformBlockIndex(program, uniformBlockName);
++
++        public static string GetProgramInfoLog(int program) => TKGL.GetProgramInfoLog(program);
++
++        public static int CreateProgram() => TKGL.CreateProgram();
++
++        public static void DeleteProgram(int program) => TKGL.DeleteProgram(program);
++
++        public static int CreateShader(ShaderType type) => TKGL.CreateShader(type);
++
++        public static void ShaderSource(int shader, string source) => TKGL.ShaderSource(shader, source);
++
++        public static void CompileShader(int shader) => TKGL.CompileShader(shader);
++
++        public static void GetShader(int shader, ShaderParameter pname, out int @params) => TKGL.GetShader(shader, pname, out @params);
++
++        public static string GetShaderInfoLog(int shader) => TKGL.GetShaderInfoLog(shader);
++
++        public static void DeleteShader(int shader) => TKGL.DeleteShader(shader);
++
++        public static void DeleteTextures(int n, int[] textures) => TKGL.DeleteTextures(n, textures);
++
++        public static void GenTextures(int n, int[] textures) => TKGL.GenTextures(n, textures);
++
++        #endregion
++
++        /// <summary>
++        /// emscripten's WebGL2 implementation, statically linked into dotnet.native.wasm (the "webgl_shim" library name
++        /// just puts these in the P/Invoke table; the symbols resolve to emscripten's library_webgl).
++        /// </summary>
++        private static class Native
++        {
++            private const string lib = "webgl_shim";
++
++            [DllImport(lib)] public static extern void glBindBuffer(int target, int buffer);
++            [DllImport(lib)] public static extern void glBufferData(int target, nint size, void* data, int usage);
++            [DllImport(lib)] public static extern void glBufferSubData(int target, nint offset, nint size, void* data);
++            [DllImport(lib)] public static extern void glDrawElements(int mode, int count, int type, nint offset);
++            [DllImport(lib)] public static extern void glBindVertexArray(int array);
++            [DllImport(lib)] public static extern void glUseProgram(int program);
++            [DllImport(lib)] public static extern void glUniform1i(int location, int v0);
++            [DllImport(lib)] public static extern void glUniform1f(int location, float v0);
++            [DllImport(lib)] public static extern void glUniform2fv(int location, int count, void* value);
++            [DllImport(lib)] public static extern void glUniform3fv(int location, int count, void* value);
++            [DllImport(lib)] public static extern void glUniform4fv(int location, int count, void* value);
++            [DllImport(lib)] public static extern void glUniformMatrix2fv(int location, int count, byte transpose, void* value);
++            [DllImport(lib)] public static extern void glUniformMatrix3fv(int location, int count, byte transpose, void* value);
++            [DllImport(lib)] public static extern void glUniformMatrix4fv(int location, int count, byte transpose, void* value);
++            [DllImport(lib)] public static extern void glActiveTexture(int texture);
++            [DllImport(lib)] public static extern void glBindTexture(int target, int texture);
++            [DllImport(lib)] public static extern void glEnable(int cap);
++            [DllImport(lib)] public static extern void glDisable(int cap);
++            [DllImport(lib)] public static extern void glBlendEquationSeparate(int modeRgb, int modeAlpha);
++            [DllImport(lib)] public static extern void glBlendFuncSeparate(int srcRgb, int dstRgb, int srcAlpha, int dstAlpha);
++            [DllImport(lib)] public static extern void glColorMask(byte red, byte green, byte blue, byte alpha);
++            [DllImport(lib)] public static extern void glViewport(int x, int y, int width, int height);
++            [DllImport(lib)] public static extern void glScissor(int x, int y, int width, int height);
++            [DllImport(lib)] public static extern void glDepthFunc(int func);
++            [DllImport(lib)] public static extern void glDepthMask(byte flag);
++            [DllImport(lib)] public static extern void glStencilFunc(int func, int @ref, int mask);
++            [DllImport(lib)] public static extern void glStencilOp(int fail, int zfail, int zpass);
++            [DllImport(lib)] public static extern void glBindFramebuffer(int target, int framebuffer);
++            [DllImport(lib)] public static extern void glClearColor(float red, float green, float blue, float alpha);
++            [DllImport(lib)] public static extern void glClearDepthf(float depth);
++            [DllImport(lib)] public static extern void glClearStencil(int s);
++            [DllImport(lib)] public static extern void glClear(int mask);
++            [DllImport(lib)] public static extern void glBindBufferBase(int target, int index, int buffer);
++            [DllImport(lib)] public static extern void glUniformBlockBinding(int program, int uniformBlockIndex, int uniformBlockBinding);
++            [DllImport(lib)] public static extern void glTexParameteri(int target, int pname, int param);
++            [DllImport(lib)] public static extern void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, void* pixels);
++            [DllImport(lib)] public static extern void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, void* pixels);
++            [DllImport(lib)] public static extern void glPixelStorei(int pname, int param);
++            [DllImport(lib)] public static extern void glGenerateMipmap(int target);
++            [DllImport(lib)] public static extern void glHint(int target, int mode);
++            [DllImport(lib)] public static extern void glEnableVertexAttribArray(int index);
++            [DllImport(lib)] public static extern void glVertexAttribPointer(int index, int size, int type, byte normalized, int stride, nint offset);
++            [DllImport(lib)] public static extern void glVertexAttribIPointer(int index, int size, int type, int stride, nint offset);
++        }
++    }
++}
+diff --git a/osu.Framework/Graphics/OpenGL/GLRenderer.cs b/osu.Framework/Graphics/OpenGL/GLRenderer.cs
+index 207d75d..752b9e1 100644
+--- a/osu.Framework/Graphics/OpenGL/GLRenderer.cs
++++ b/osu.Framework/Graphics/OpenGL/GLRenderer.cs
+@@ -1,7 +1,8 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ using System;
++using JetBrains.Annotations;
+ using System.Collections.Generic;
+ using System.Linq;
+ using System.Runtime.InteropServices;
+@@ -13,6 +14,7 @@
+ using osu.Framework.Graphics.OpenGL.Textures;
+ using osu.Framework.Graphics.Primitives;
+ using osu.Framework.Graphics.Rendering;
++using osu.Framework.Graphics.Rendering.Vertices;
+ using osu.Framework.Graphics.Shaders;
+ using osu.Framework.Graphics.Textures;
+ using osu.Framework.Logging;
+@@ -468,5 +470,40 @@ protected override IVertexBatch<TVertex> CreateLinearBatch<TVertex>(int size, in
+             => new GLLinearBatch<TVertex>(this, size, maxBuffers, topology);
+ 
+         protected override IVertexBatch<TVertex> CreateQuadBatch<TVertex>(int size, int maxBuffers) => new GLQuadBatch<TVertex>(this, size, maxBuffers);
++
++        // Non-virtual equivalents of the generic factories, used by Renderer's IRenderer implementation (see there for why).
++
++        internal IVertexBatch<TVertex> CreateLinearBatchDirect<TVertex>(int size, int maxBuffers, PrimitiveTopology topology)
++            where TVertex : unmanaged, IEquatable<TVertex>, Rendering.Vertices.IVertex
++            => new GLLinearBatch<TVertex>(this, size, maxBuffers, topology);
++
++        internal IVertexBatch<TVertex> CreateQuadBatchDirect<TVertex>(int size, int maxBuffers)
++            where TVertex : unmanaged, IEquatable<TVertex>, Rendering.Vertices.IVertex
++            => new GLQuadBatch<TVertex>(this, size, maxBuffers);
++
++        internal IUniformBuffer<TData> CreateUniformBufferDirect<TData>()
++            where TData : unmanaged, IEquatable<TData>
++            => new GLUniformBuffer<TData>(this);
++
++        /// <summary>
++        /// Never called. Mentions the most common generic instantiations explicitly so Mono's AOT compiler (browser builds)
++        /// emits concrete code for them; batches created internally go through generic virtual methods it can't see through.
++        /// </summary>
++        [UsedImplicitly]
++        private static void aotInstantiations(GLRenderer renderer)
++        {
++            var quads = new GLQuadBatch<TexturedVertex2D>(renderer, 1, 1);
++            quads.Add(default);
++            quads.AddAction(default);
++            quads.Draw();
++
++            var linear = new GLLinearBatch<TexturedVertex2D>(renderer, 1, 1, PrimitiveTopology.Triangles);
++            linear.Add(default);
++            linear.AddAction(default);
++            linear.Draw();
++
++            var uniforms = new GLUniformBuffer<GlobalUniformData>(renderer);
++            uniforms.Data = default;
++        }
+     }
+ }
+diff --git a/osu.Framework/Graphics/OpenGL/Textures/GLTexture.cs b/osu.Framework/Graphics/OpenGL/Textures/GLTexture.cs
+index 422980b..3931cb8 100644
+--- a/osu.Framework/Graphics/OpenGL/Textures/GLTexture.cs
++++ b/osu.Framework/Graphics/OpenGL/Textures/GLTexture.cs
+@@ -482,7 +482,7 @@ protected virtual void DoUpload(ITextureUpload upload, IntPtr dataPointer)
+ 
+                     GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter,
+                         (int)(manualMipmaps ? InternalFilteringMode : InternalFilteringMode == All.Linear ? All.LinearMipmapLinear : All.Nearest));
+-                    GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)filteringMode);
++                    GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)InternalFilteringMode);
+ 
+                     GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+                     GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+diff --git a/osu.Framework/Graphics/Rendering/Renderer.cs b/osu.Framework/Graphics/Rendering/Renderer.cs
+index 6fb1b40..809c832 100644
+--- a/osu.Framework/Graphics/Rendering/Renderer.cs
++++ b/osu.Framework/Graphics/Rendering/Renderer.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ using System;
+@@ -1239,6 +1239,11 @@ IVertexBatch<TVertex> IRenderer.CreateLinearBatch<TVertex>(int size, int maxBuff
+             if (maxBuffers <= 0)
+                 throw new ArgumentException("Maximum number of buffers must be > 0.", nameof(maxBuffers));
+ 
++            // Non-virtual path for the GL renderer: keeps the concrete vertex type statically visible down to the batch
++            // construction, so Mono's AOT (browser) compiles concrete code instead of slow shared-generic fallbacks.
++            if (this is OpenGL.GLRenderer gl)
++                return gl.CreateLinearBatchDirect<TVertex>(size, maxBuffers, topology);
++
+             return CreateLinearBatch<TVertex>(size, maxBuffers, topology);
+         }
+ 
+@@ -1253,6 +1258,9 @@ IVertexBatch<TVertex> IRenderer.CreateQuadBatch<TVertex>(int size, int maxBuffer
+             if (maxBuffers <= 0)
+                 throw new ArgumentException("Maximum number of buffers must be > 0.", nameof(maxBuffers));
+ 
++            if (this is OpenGL.GLRenderer gl)
++                return gl.CreateQuadBatchDirect<TVertex>(size, maxBuffers);
++
+             return CreateQuadBatch<TVertex>(size, maxBuffers);
+         }
+ 
+@@ -1261,6 +1269,10 @@ IVertexBatch<TVertex> IRenderer.CreateQuadBatch<TVertex>(int size, int maxBuffer
+         IUniformBuffer<TData> IRenderer.CreateUniformBuffer<TData>()
+         {
+             validateUniformLayout<TData>();
++
++            if (this is OpenGL.GLRenderer gl)
++                return gl.CreateUniformBufferDirect<TData>();
++
+             return CreateUniformBuffer<TData>();
+         }
+ 
+diff --git a/osu.Framework/Graphics/Shaders/ShaderCompilationStore.cs b/osu.Framework/Graphics/Shaders/ShaderCompilationStore.cs
+index 9c55a27..2cde54e 100644
+--- a/osu.Framework/Graphics/Shaders/ShaderCompilationStore.cs
++++ b/osu.Framework/Graphics/Shaders/ShaderCompilationStore.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ using System;
+@@ -34,6 +34,18 @@ public VertexFragmentShaderCompilation CompileVertexFragment(string vertexText,
+                 return existing;
+             }
+ 
++            // The SPIR-V toolchain is native and unavailable in the browser: fetch a precompiled result instead.
++            if (RuntimeInfo.IsWeb)
++            {
++                if (tryFetchFromWeb(filename, vertexText, fragmentText, target) && tryGetCached(filename, out existing))
++                {
++                    existing.WasCached = true;
++                    return existing;
++                }
++
++                throw new InvalidOperationException($"Shader {filename} is not available precompiled and cannot be compiled in the browser.");
++            }
++
+             // Debug preserves names for reflection.
+             byte[] vertexBytes = SpirvCompilation.CompileGlslToSpirv(vertexText, null, ShaderStages.Vertex, new GlslCompileOptions(true)).SpirvBytes;
+             byte[] fragmentBytes = SpirvCompilation.CompileGlslToSpirv(fragmentText, null, ShaderStages.Fragment, new GlslCompileOptions(true)).SpirvBytes;
+@@ -124,6 +136,26 @@ private bool tryGetCached<T>(string filename, [NotNullWhen(true)] out T? compila
+             return false;
+         }
+ 
++        private bool tryFetchFromWeb(string filename, string vertexText, string fragmentText, CrossCompileTarget target)
++        {
++            if (CacheStorage == null)
++                return false;
++
++            byte[]? data = Platform.Web.WebShaderSource.Fetch(filename, vertexText, fragmentText, (int)target);
++
++            if (data == null)
++                return false;
++
++            lock (save_lock)
++            {
++                CacheStorage.Delete(filename);
++                using var stream = CacheStorage.CreateFileSafely(filename);
++                stream.Write(data);
++            }
++
++            return true;
++        }
++
+         private static readonly Lock save_lock = new Lock();
+ 
+         private void saveToCache(string filename, object compilation)
+diff --git a/osu.Framework/Graphics/Textures/TextureStore.cs b/osu.Framework/Graphics/Textures/TextureStore.cs
+index 52cca9e..cda0c1e 100644
+--- a/osu.Framework/Graphics/Textures/TextureStore.cs
++++ b/osu.Framework/Graphics/Textures/TextureStore.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ #nullable disable
+@@ -230,6 +230,16 @@ private Texture get(string name, WrapMode wrapModeS, WrapMode wrapModeT)
+             // handle the case where a lookup is already in progress.
+             if (task != null)
+             {
++                // On the single-threaded web runtime, an in-progress lookup can be further up this same call stack
++                // (re-entered while pumping queued work), so waiting on it can never complete. Load independently instead.
++                if (RuntimeInfo.IsWeb)
++                {
++                    Platform.Web.WebTaskPump.RunUntilCompleted(task);
++
++                    if (!task.IsCompleted)
++                        return loadRaw(uploadStore.Get(name), wrapModeS, wrapModeT);
++                }
++
+                 task.WaitSafely();
+ 
+                 // always perform re-lookups through TryGetCached (see LargeTextureStore which has a custom implementation of this where it matters).
+diff --git a/osu.Framework/Graphics/Video/WebVideo.cs b/osu.Framework/Graphics/Video/WebVideo.cs
+new file mode 100644
+index 0000000..3a73aca
+--- /dev/null
++++ b/osu.Framework/Graphics/Video/WebVideo.cs
+@@ -0,0 +1,150 @@
++// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.IO;
++using System.Runtime.InteropServices;
++using System.Runtime.InteropServices.JavaScript;
++using System.Runtime.Versioning;
++using osu.Framework.Allocation;
++using osu.Framework.Graphics.Animations;
++using osu.Framework.Graphics.OpenGL.Textures;
++using osu.Framework.Graphics.Rendering;
++using osu.Framework.Graphics.Sprites;
++using osu.Framework.Graphics.Textures;
++using osuTK;
++using SixLabors.ImageSharp;
++using SixLabors.ImageSharp.PixelFormats;
++
++namespace osu.Framework.Graphics.Video
++{
++    /// <summary>
++    /// A video for the browser build: decoded by a page-side &lt;video&gt; element (no FFmpeg), with each new frame copied into a GL texture.
++    /// Exposes the same playback model as <see cref="Video"/> (<see cref="AnimationClockComposite.PlaybackPosition"/>, <see cref="AnimationClockComposite.Duration"/>).
++    /// </summary>
++    /// <remarks>
++    /// Video metadata arrives asynchronously, so <see cref="AnimationClockComposite.Duration"/> is 0 until the browser has loaded the file.
++    /// Formats the browser can't play (e.g. most .avi/.flv) never become ready and simply show nothing.
++    /// </remarks>
++    [SupportedOSPlatform("browser")]
++    public partial class WebVideo : AnimationClockComposite
++    {
++        private readonly byte[] data;
++
++        private int videoId = -1;
++
++        private IRenderer renderer = null!;
++        private Texture? texture;
++
++        protected Sprite Sprite { get; private set; } = null!;
++
++        /// <summary>
++        /// Whether the browser could not play this video.
++        /// </summary>
++        public bool IsFaulted { get; private set; }
++
++        public WebVideo(Stream stream, bool startAtCurrentTime = true)
++            : base(startAtCurrentTime)
++        {
++            using (stream)
++            {
++                using var ms = new MemoryStream();
++                stream.CopyTo(ms);
++                data = ms.ToArray();
++            }
++        }
++
++        public override Drawable CreateContent() => Sprite = new Sprite { RelativeSizeAxes = Axes.Both };
++
++        [BackgroundDependencyLoader]
++        private void load(IRenderer renderer)
++        {
++            this.renderer = renderer;
++            videoId = Interop.Create(data);
++        }
++
++        protected override void Update()
++        {
++            base.Update();
++
++            if (videoId < 0 || IsFaulted)
++                return;
++
++            switch (Interop.State(videoId))
++            {
++                case -1:
++                    IsFaulted = true;
++                    return;
++
++                case 0:
++                    return;
++            }
++
++            if (texture == null)
++            {
++                int width = Interop.Width(videoId);
++                int height = Interop.Height(videoId);
++
++                Duration = Interop.Duration(videoId) * 1000;
++
++                // No mipmaps: frames are replaced wholesale every update and mip levels would never be complete.
++                texture = renderer.CreateTexture(width, height, manualMipmaps: true);
++                texture.SetData(new TextureUpload(new Image<Rgba32>(width, height, new Rgba32(0, 0, 0, 255))));
++
++                Sprite.Texture = texture;
++                UpdateSizing();
++            }
++
++            Interop.Sync(videoId, PlaybackPosition / 1000, Clock.Rate, IsPlaying && IsPresent);
++
++            // The GL texture only exists once the initial upload above has been processed by the renderer.
++            if (texture.NativeTexture is GLTexture { TextureId: > 0 } glTexture)
++                web_gl_upload_video(glTexture.TextureId, videoId);
++        }
++
++        protected override float GetFillAspectRatio() => texture == null ? 1 : (float)texture.Width / texture.Height;
++
++        protected override Vector2 GetCurrentDisplaySize() => texture == null ? Vector2.Zero : new Vector2(texture.DisplayWidth, texture.DisplayHeight);
++
++        protected override void Dispose(bool isDisposing)
++        {
++            if (videoId >= 0)
++            {
++                Interop.Dispose(videoId);
++                videoId = -1;
++            }
++
++            texture?.Dispose();
++            texture = null;
++
++            base.Dispose(isDisposing);
++        }
++
++        [DllImport("webgl_shim")]
++        private static extern int web_gl_upload_video(int textureId, int videoId);
++
++        private static partial class Interop
++        {
++            [JSImport("globalThis.osuWeb.video.create")]
++            public static partial int Create([JSMarshalAs<JSType.MemoryView>] Span<byte> data);
++
++            [JSImport("globalThis.osuWeb.video.state")]
++            public static partial int State(int id);
++
++            [JSImport("globalThis.osuWeb.video.width")]
++            public static partial int Width(int id);
++
++            [JSImport("globalThis.osuWeb.video.height")]
++            public static partial int Height(int id);
++
++            [JSImport("globalThis.osuWeb.video.duration")]
++            public static partial double Duration(int id);
++
++            [JSImport("globalThis.osuWeb.video.sync")]
++            public static partial void Sync(int id, double seconds, double rate, bool playing);
++
++            [JSImport("globalThis.osuWeb.video.dispose")]
++            public static partial void Dispose(int id);
++        }
++    }
++}
+diff --git a/osu.Framework/IO/Network/WebRequest.cs b/osu.Framework/IO/Network/WebRequest.cs
+index 4f530c3..2b63db3 100644
+--- a/osu.Framework/IO/Network/WebRequest.cs
++++ b/osu.Framework/IO/Network/WebRequest.cs
+@@ -137,20 +137,27 @@ public class WebRequest : IDisposable
+         private bool? allowInsecureRequests;
+         private bool completed;
+ 
+-        private static readonly HttpClient client = new HttpClient(
+-            new SocketsHttpHandler
+-            {
+-                AutomaticDecompression = DecompressionMethods.All,
+-                DefaultProxyCredentials = RuntimeInfo.OS == RuntimeInfo.Platform.Windows ? CredentialCache.DefaultCredentials : null,
+-                ConnectCallback = onConnect,
+-            }
+-        )
++        private static readonly HttpClient client = new HttpClient(createHandler())
+         {
+             // Timeout is controlled manually through cancellation tokens because
+             // HttpClient does not properly timeout while reading chunked data
+             Timeout = System.Threading.Timeout.InfiniteTimeSpan
+         };
+ 
++        private static HttpMessageHandler createHandler()
++        {
++            // The browser's fetch() handles decompression, proxies and connections; SocketsHttpHandler is unsupported there.
++            if (RuntimeInfo.IsWeb)
++                return new HttpClientHandler();
++
++            return new SocketsHttpHandler
++            {
++                AutomaticDecompression = DecompressionMethods.All,
++                DefaultProxyCredentials = RuntimeInfo.OS == RuntimeInfo.Platform.Windows ? CredentialCache.DefaultCredentials : null,
++                ConnectCallback = onConnect,
++            };
++        }
++
+         public WebRequest(string url = null, params object[] args)
+         {
+             if (!string.IsNullOrEmpty(url))
+@@ -830,7 +837,7 @@ public void Dispose()
+         /// <summary>
+         /// Whether IPv6 should be preferred. Value may change based on runtime failures.
+         /// </summary>
+-        private static bool useIPv6 = Socket.OSSupportsIPv6;
++        private static bool useIPv6 = !RuntimeInfo.IsWeb && Socket.OSSupportsIPv6;
+ 
+         /// <summary>
+         /// Whether the initial IPv6 check has been performed (to determine whether v6 is available or not).
+diff --git a/osu.Framework/Platform/GameHost.cs b/osu.Framework/Platform/GameHost.cs
+index 967eef9..4976451 100644
+--- a/osu.Framework/Platform/GameHost.cs
++++ b/osu.Framework/Platform/GameHost.cs
+@@ -880,6 +880,12 @@ public IEnumerable<RendererType> GetPreferredRenderersForCurrentPlatform()
+                     // Still uses osuTK so only the legacy GL renderer is supported.
+                     yield return RendererType.OpenGL;
+ 
++                    break;
++
++                case RuntimeInfo.Platform.Web:
++                    // WebGL2 via the legacy GL renderer (osuTK bindings loaded from emscripten).
++                    yield return RendererType.OpenGL;
++
+                     break;
+             }
+         }
+diff --git a/osu.Framework/Platform/Web/WebGameHost.cs b/osu.Framework/Platform/Web/WebGameHost.cs
+new file mode 100644
+index 0000000..6d94f5d
+--- /dev/null
++++ b/osu.Framework/Platform/Web/WebGameHost.cs
+@@ -0,0 +1,121 @@
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.Collections.Generic;
++using System.Diagnostics;
++using System.Runtime.Versioning;
++using osu.Framework.Configuration;
++using osu.Framework.Input;
++using osu.Framework.Input.Handlers;
++using osu.Framework.Logging;
++using osu.Framework.Platform.Web;
++using osu.Framework.Threading;
++
++namespace osu.Framework.Platform
++{
++    /// <summary>
++    /// A game host running inside a browser on WebAssembly.
++    /// Runs single-threaded; <see cref="GameHost.Run"/> returns after setup and frames are driven by the page via <see cref="RunFrame"/>.
++    /// </summary>
++    [SupportedOSPlatform("browser")]
++    public class WebGameHost : GameHost
++    {
++        /// <summary>
++        /// Root of the in-memory (emscripten MEMFS) file system used for all storage.
++        /// </summary>
++        public const string STORAGE_ROOT = "/osu-web";
++
++        public WebGameHost(string gameName, HostOptions? options = null)
++            : base(gameName, options)
++        {
++        }
++
++        /// <summary>
++        /// The page keeps running after <see cref="GameHost.Run"/> returns, so the host must not tear itself down at that point.
++        /// </summary>
++        public override bool CanExit => false;
++
++        /// <summary>
++        /// Runs a single frame. Call this from requestAnimationFrame.
++        /// </summary>
++        /// <summary>
++        /// Incremented at the start of every host frame; lets per-frame caches know when to refresh.
++        /// </summary>
++        public static long FrameIndex { get; private set; }
++
++        public static void RunFrame()
++        {
++            FrameIndex++;
++
++            long start = Stopwatch.GetTimestamp();
++
++            // Background loading (LoadComponentAsync etc.) has no threads to run on, so give it a slice of each frame.
++            ThreadedTaskScheduler.RunPendingWebTasks(LoadBudgetMilliseconds);
++
++            if (WebWindow.Current == null)
++                return;
++
++            double loadMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
++
++            WebInputQueue.Process();
++            WebWindow.Current.RunFrame();
++
++            double totalMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
++
++            if (totalMs > 50)
++                Console.WriteLine($"[web] long frame: {totalMs:0} ms (background tasks {loadMs:0} ms, update/draw {totalMs - loadMs:0} ms)");
++        }
++
++        /// <summary>
++        /// Time per frame given to queued background-load tasks.
++        /// </summary>
++        public static double LoadBudgetMilliseconds { get; set; } = 4;
++
++        protected override IWindow CreateWindow(GraphicsSurfaceType preferredSurface) => new WebWindow();
++
++        /// <summary>
++        /// The browser composites and presents after the requestAnimationFrame callback returns, so there's nothing to swap,
++        /// and the base implementation's glFinish (used on desktop to cut vsync latency) would stall the CPU on the GPU every frame.
++        /// </summary>
++        protected override void Swap()
++        {
++        }
++
++        protected override Clipboard CreateClipboard() => new HeadlessClipboard();
++
++        protected override void ChooseAndSetupRenderer() => SetupRendererAndWindow(CreateGLRenderer(), GraphicsSurfaceType.OpenGL);
++
++        protected override void SetupConfig(IDictionary<FrameworkSetting, object> defaultOverrides)
++        {
++            defaultOverrides[FrameworkSetting.ExecutionMode] = ExecutionMode.SingleThread;
++            defaultOverrides[FrameworkSetting.FrameSync] = FrameSync.VSync;
++
++            base.SetupConfig(defaultOverrides);
++
++            // Threads are not available in the default (single-threaded) browser runtime.
++            Config.SetValue(FrameworkSetting.ExecutionMode, ExecutionMode.SingleThread);
++            Config.SetValue(FrameworkSetting.FrameSync, FrameSync.VSync);
++        }
++
++        protected override Storage GetDefaultGameStorage() => GetStorage(STORAGE_ROOT).GetStorageForDirectory(Name);
++
++        public override Storage GetStorage(string path) => new NativeStorage(path, this);
++
++        public override IEnumerable<string> UserStoragePaths => new[] { STORAGE_ROOT };
++
++        public override bool OpenFileExternally(string filename) => false;
++
++        public override bool PresentFileExternally(string filename) => false;
++
++        public override void OpenUrlExternally(string url) => WebInterop.OpenUrl(url);
++
++        protected override IEnumerable<InputHandler> CreateAvailableInputHandlers() => new InputHandler[]
++        {
++            new WebKeyboardHandler(),
++            new WebMouseHandler(),
++        };
++
++        protected override TextInputSource CreateTextInput() => new WebTextInput();
++    }
++}
+diff --git a/osu.Framework/Platform/Web/WebGraphicsSurface.cs b/osu.Framework/Platform/Web/WebGraphicsSurface.cs
+new file mode 100644
+index 0000000..837d1b0
+--- /dev/null
++++ b/osu.Framework/Platform/Web/WebGraphicsSurface.cs
+@@ -0,0 +1,111 @@
++// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.Diagnostics;
++using System.Drawing;
++using System.Linq;
++using System.Reflection;
++using System.Runtime.Versioning;
++using osu.Framework.Logging;
++using osuTK.Graphics;
++
++namespace osu.Framework.Platform.Web
++{
++    /// <summary>
++    /// A WebGL2 surface backed by an emscripten context on the page's canvas.
++    /// osuTK's GL entry point tables are filled with emscripten's WebGL function pointers so <c>GLRenderer</c> can be used as-is.
++    /// </summary>
++    [SupportedOSPlatform("browser")]
++    internal unsafe class WebGraphicsSurface : IGraphicsSurface, IOpenGLGraphicsSurface
++    {
++        public const string CANVAS_SELECTOR = "#canvas";
++
++        private static readonly IntPtr context_handle = new IntPtr(1);
++
++        public IntPtr WindowHandle => IntPtr.Zero;
++
++        public GraphicsSurfaceType Type => GraphicsSurfaceType.OpenGL;
++
++        private bool initialised;
++
++        public void Initialise()
++        {
++            if (initialised)
++                return;
++
++            byte[] selector = System.Text.Encoding.ASCII.GetBytes(CANVAS_SELECTOR + "\0");
++
++            int result;
++            fixed (byte* s = selector)
++                result = WebInterop.web_gl_create(s);
++
++            if (result != 0)
++                throw new InvalidOperationException($"Failed to create a WebGL2 context on {CANVAS_SELECTOR} (emscripten result {result}).");
++
++            loadEntryPoints(new osuTK.Graphics.OpenGL.GL());
++            loadEntryPoints(new osuTK.Graphics.ES20.GL());
++            int count = loadEntryPoints(new osuTK.Graphics.ES30.GL());
++
++            Logger.Log($"WebGL2 context created, {count} ES3.0 entry points resolved.");
++            initialised = true;
++        }
++
++        public Size GetDrawableSize() => new Size(WebInterop.GetCanvasWidth(), WebInterop.GetCanvasHeight());
++
++        private static int loadEntryPoints(GraphicsBindingsBase bindings)
++        {
++            var type = bindings.GetType();
++            var pointsInfo = type.GetRuntimeFields().First(x => x.Name == "_EntryPointsInstance");
++            var namesInfo = type.GetRuntimeFields().First(x => x.Name == "_EntryPointNamesInstance");
++            var offsetsInfo = type.GetRuntimeFields().First(x => x.Name == "_EntryPointNameOffsetsInstance");
++
++            IntPtr[]? points = (IntPtr[]?)pointsInfo.GetValue(bindings);
++            byte[]? names = (byte[]?)namesInfo.GetValue(bindings);
++            int[]? offsets = (int[]?)offsetsInfo.GetValue(bindings);
++
++            Debug.Assert(points != null && names != null && offsets != null);
++
++            int found = 0;
++
++            fixed (byte* n = names)
++            {
++                for (int i = 0; i < points.Length; i++)
++                {
++                    points[i] = WebInterop.web_gl_get_proc_address(n + offsets[i]);
++                    if (points[i] != IntPtr.Zero)
++                        found++;
++                }
++            }
++
++            pointsInfo.SetValue(bindings, points);
++            return found;
++        }
++
++        #region IOpenGLGraphicsSurface
++
++        // The browser always presents on its own cadence (requestAnimationFrame), so vsync is implicit.
++        bool IOpenGLGraphicsSurface.VerticalSync { get; set; } = true;
++
++        IntPtr IOpenGLGraphicsSurface.WindowContext => context_handle;
++        IntPtr IOpenGLGraphicsSurface.CurrentContext => context_handle;
++        int? IOpenGLGraphicsSurface.BackbufferFramebuffer => null;
++
++        // Presentation happens implicitly when the requestAnimationFrame callback returns.
++        void IOpenGLGraphicsSurface.SwapBuffers() { }
++
++        void IOpenGLGraphicsSurface.CreateContext() { }
++        void IOpenGLGraphicsSurface.MakeCurrent(IntPtr context) { }
++        void IOpenGLGraphicsSurface.ClearCurrent() { }
++        void IOpenGLGraphicsSurface.DeleteContext(IntPtr context) { }
++
++        IntPtr IOpenGLGraphicsSurface.GetProcAddress(string symbol)
++        {
++            byte[] name = System.Text.Encoding.ASCII.GetBytes(symbol + "\0");
++            fixed (byte* n = name)
++                return WebInterop.web_gl_get_proc_address(n);
++        }
++
++        #endregion
++    }
++}
+diff --git a/osu.Framework/Platform/Web/WebInput.cs b/osu.Framework/Platform/Web/WebInput.cs
+new file mode 100644
+index 0000000..5d3326b
+--- /dev/null
++++ b/osu.Framework/Platform/Web/WebInput.cs
+@@ -0,0 +1,280 @@
++// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.Collections.Generic;
++using System.Globalization;
++using System.Runtime.InteropServices.JavaScript;
++using System.Runtime.Versioning;
++using osu.Framework.Input;
++using osu.Framework.Input.Handlers;
++using osu.Framework.Input.StateChanges;
++using osu.Framework.Statistics;
++using osuTK;
++using osuTK.Input;
++
++namespace osu.Framework.Platform.Web
++{
++    /// <summary>
++    /// Pulls DOM input events queued by the page (<c>osuWeb.takeInputEvents()</c>) once per frame and routes them to the web input handlers.
++    /// </summary>
++    /// <remarks>
++    /// Wire format: one event per line, space separated.
++    /// <c>m x y</c> pointer position (canvas pixels), <c>d b</c>/<c>u b</c> mouse button down/up (DOM button index),
++    /// <c>w dx dy</c> wheel (in notches, positive = up/left), <c>k code</c>/<c>K code</c> key down/up (<c>KeyboardEvent.code</c>),
++    /// <c>t text</c> text input (URI-encoded), <c>b</c> focus lost (release everything).
++    /// </remarks>
++    [SupportedOSPlatform("browser")]
++    internal static partial class WebInputQueue
++    {
++        public static event Action<Vector2>? MouseMove;
++        public static event Action<MouseButton, bool>? MouseButton;
++        public static event Action<Vector2>? Wheel;
++        public static event Action<Key, bool>? KeyChange;
++        public static event Action<string>? Text;
++        public static event Action? FocusLost;
++
++        public static void Process()
++        {
++            string? events = TakeInputEvents();
++
++            if (string.IsNullOrEmpty(events))
++                return;
++
++            foreach (string line in events.Split('\n', StringSplitOptions.RemoveEmptyEntries))
++            {
++                string[] parts = line.Split(' ', 3);
++
++                switch (parts[0])
++                {
++                    case "m":
++                        MouseMove?.Invoke(new Vector2(parseFloat(parts[1]), parseFloat(parts[2])));
++                        break;
++
++                    case "d":
++                    case "u":
++                        if (tryGetMouseButton(parts[1], out var button))
++                            MouseButton?.Invoke(button, parts[0] == "d");
++                        break;
++
++                    case "w":
++                        Wheel?.Invoke(new Vector2(parseFloat(parts[1]), parseFloat(parts[2])));
++                        break;
++
++                    case "k":
++                    case "K":
++                        var key = WebKeyMapping.FromCode(parts[1]);
++                        if (key != Key.Unknown)
++                            KeyChange?.Invoke(key, parts[0] == "k");
++                        break;
++
++                    case "t":
++                        Text?.Invoke(Uri.UnescapeDataString(parts[1]));
++                        break;
++
++                    case "b":
++                        FocusLost?.Invoke();
++                        break;
++                }
++            }
++        }
++
++        private static float parseFloat(string s) => float.Parse(s, CultureInfo.InvariantCulture);
++
++        private static bool tryGetMouseButton(string domButton, out MouseButton button)
++        {
++            switch (domButton)
++            {
++                case "0": button = osuTK.Input.MouseButton.Left; return true;
++                case "1": button = osuTK.Input.MouseButton.Middle; return true;
++                case "2": button = osuTK.Input.MouseButton.Right; return true;
++                case "3": button = osuTK.Input.MouseButton.Button1; return true;
++                case "4": button = osuTK.Input.MouseButton.Button2; return true;
++                default: button = default; return false;
++            }
++        }
++
++        [JSImport("globalThis.osuWeb.takeInputEvents")]
++        private static partial string? TakeInputEvents();
++    }
++
++    [SupportedOSPlatform("browser")]
++    internal class WebMouseHandler : InputHandler
++    {
++        public override string Description => "Mouse";
++
++        public override bool IsActive => true;
++
++        private readonly HashSet<MouseButton> pressed = new HashSet<MouseButton>();
++
++        public override bool Initialize(GameHost host)
++        {
++            if (!base.Initialize(host))
++                return false;
++
++            Enabled.BindValueChanged(e =>
++            {
++                if (e.NewValue)
++                {
++                    WebInputQueue.MouseMove += onMove;
++                    WebInputQueue.MouseButton += onButton;
++                    WebInputQueue.Wheel += onWheel;
++                    WebInputQueue.FocusLost += onFocusLost;
++                }
++                else
++                {
++                    WebInputQueue.MouseMove -= onMove;
++                    WebInputQueue.MouseButton -= onButton;
++                    WebInputQueue.Wheel -= onWheel;
++                    WebInputQueue.FocusLost -= onFocusLost;
++                    onFocusLost();
++                }
++            }, true);
++
++            return true;
++        }
++
++        private void enqueue(IInput input)
++        {
++            PendingInputs.Enqueue(input);
++            FrameStatistics.Increment(StatisticsCounterType.MouseEvents);
++        }
++
++        private void onMove(Vector2 position) => enqueue(new MousePositionAbsoluteInput { Position = position });
++
++        private void onButton(MouseButton button, bool down)
++        {
++            if (down)
++                pressed.Add(button);
++            else
++                pressed.Remove(button);
++
++            enqueue(new MouseButtonInput(button, down));
++        }
++
++        private void onWheel(Vector2 delta) => enqueue(new MouseScrollRelativeInput { Delta = delta, IsPrecise = false });
++
++        private void onFocusLost()
++        {
++            foreach (var b in pressed)
++                enqueue(new MouseButtonInput(b, false));
++            pressed.Clear();
++        }
++    }
++
++    [SupportedOSPlatform("browser")]
++    internal class WebKeyboardHandler : InputHandler
++    {
++        public override string Description => "Keyboard";
++
++        public override bool IsActive => true;
++
++        private readonly HashSet<Key> pressed = new HashSet<Key>();
++
++        public override bool Initialize(GameHost host)
++        {
++            if (!base.Initialize(host))
++                return false;
++
++            Enabled.BindValueChanged(e =>
++            {
++                if (e.NewValue)
++                {
++                    WebInputQueue.KeyChange += onKey;
++                    WebInputQueue.FocusLost += onFocusLost;
++                }
++                else
++                {
++                    WebInputQueue.KeyChange -= onKey;
++                    WebInputQueue.FocusLost -= onFocusLost;
++                    onFocusLost();
++                }
++            }, true);
++
++            return true;
++        }
++
++        private void onKey(Key key, bool down)
++        {
++            if (down)
++                pressed.Add(key);
++            else
++                pressed.Remove(key);
++
++            PendingInputs.Enqueue(new KeyboardKeyInput(key, down));
++            FrameStatistics.Increment(StatisticsCounterType.KeyEvents);
++        }
++
++        private void onFocusLost()
++        {
++            foreach (var k in pressed)
++                PendingInputs.Enqueue(new KeyboardKeyInput(k, false));
++            pressed.Clear();
++        }
++    }
++
++    /// <summary>
++    /// Text input fed from DOM key events. IME composition is not supported yet.
++    /// </summary>
++    [SupportedOSPlatform("browser")]
++    internal class WebTextInput : TextInputSource
++    {
++        private bool active;
++
++        public WebTextInput()
++        {
++            WebInputQueue.Text += text =>
++            {
++                if (active)
++                    TriggerTextInput(text);
++            };
++        }
++
++        protected override void ActivateTextInput(TextInputProperties properties) => active = true;
++
++        protected override void EnsureTextInputActivated(TextInputProperties properties) => active = true;
++
++        protected override void DeactivateTextInput() => active = false;
++    }
++
++    internal static class WebKeyMapping
++    {
++        private static readonly Dictionary<string, Key> map = create();
++
++        public static Key FromCode(string code) => map.GetValueOrDefault(code, Key.Unknown);
++
++        private static Dictionary<string, Key> create()
++        {
++            var m = new Dictionary<string, Key>
++            {
++                ["Escape"] = Key.Escape, ["Enter"] = Key.Enter, ["Tab"] = Key.Tab, ["Backspace"] = Key.BackSpace, ["Space"] = Key.Space,
++                ["Delete"] = Key.Delete, ["Insert"] = Key.Insert, ["Home"] = Key.Home, ["End"] = Key.End, ["PageUp"] = Key.PageUp, ["PageDown"] = Key.PageDown,
++                ["ArrowLeft"] = Key.Left, ["ArrowRight"] = Key.Right, ["ArrowUp"] = Key.Up, ["ArrowDown"] = Key.Down,
++                ["ShiftLeft"] = Key.ShiftLeft, ["ShiftRight"] = Key.ShiftRight, ["ControlLeft"] = Key.ControlLeft, ["ControlRight"] = Key.ControlRight,
++                ["AltLeft"] = Key.AltLeft, ["AltRight"] = Key.AltRight, ["MetaLeft"] = Key.WinLeft, ["MetaRight"] = Key.WinRight, ["ContextMenu"] = Key.Menu,
++                ["CapsLock"] = Key.CapsLock, ["NumLock"] = Key.NumLock, ["ScrollLock"] = Key.ScrollLock, ["Pause"] = Key.Pause, ["PrintScreen"] = Key.PrintScreen,
++                ["Backquote"] = Key.Tilde, ["Minus"] = Key.Minus, ["Equal"] = Key.Plus, ["BracketLeft"] = Key.BracketLeft, ["BracketRight"] = Key.BracketRight,
++                ["Backslash"] = Key.BackSlash, ["IntlBackslash"] = Key.NonUSBackSlash, ["Semicolon"] = Key.Semicolon, ["Quote"] = Key.Quote,
++                ["Comma"] = Key.Comma, ["Period"] = Key.Period, ["Slash"] = Key.Slash,
++                ["NumpadDivide"] = Key.KeypadDivide, ["NumpadMultiply"] = Key.KeypadMultiply, ["NumpadSubtract"] = Key.KeypadMinus,
++                ["NumpadAdd"] = Key.KeypadPlus, ["NumpadEnter"] = Key.KeypadEnter, ["NumpadDecimal"] = Key.KeypadDecimal,
++                ["AudioVolumeMute"] = Key.Mute, ["AudioVolumeDown"] = Key.VolumeDown, ["AudioVolumeUp"] = Key.VolumeUp,
++                ["MediaPlayPause"] = Key.PlayPause, ["MediaTrackNext"] = Key.TrackNext, ["MediaTrackPrevious"] = Key.TrackPrevious, ["MediaStop"] = Key.Stop,
++            };
++
++            for (char c = 'A'; c <= 'Z'; c++)
++                m[$"Key{c}"] = Key.A + (c - 'A');
++
++            for (int i = 0; i <= 9; i++)
++            {
++                m[$"Digit{i}"] = Key.Number0 + i;
++                m[$"Numpad{i}"] = Key.Keypad0 + i;
++            }
++
++            for (int i = 1; i <= 24; i++)
++                m[$"F{i}"] = Key.F1 + (i - 1);
++
++            return m;
++        }
++    }
++}
+diff --git a/osu.Framework/Platform/Web/WebInterop.cs b/osu.Framework/Platform/Web/WebInterop.cs
+new file mode 100644
+index 0000000..3027b14
+--- /dev/null
++++ b/osu.Framework/Platform/Web/WebInterop.cs
+@@ -0,0 +1,46 @@
++// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.Runtime.InteropServices;
++using System.Runtime.InteropServices.JavaScript;
++using System.Runtime.Versioning;
++
++namespace osu.Framework.Platform.Web
++{
++    /// <summary>
++    /// Native (emscripten) and JavaScript entry points used by the web platform.
++    /// The native side lives in <c>webgl_shim.c</c>, which the hosting app links via <c>NativeFileReference</c>.
++    /// The JavaScript side is expected on <c>globalThis.osuWeb</c>.
++    /// </summary>
++    [SupportedOSPlatform("browser")]
++    internal static unsafe partial class WebInterop
++    {
++        [DllImport("webgl_shim")]
++        public static extern int web_gl_create(byte* selector);
++
++        [DllImport("webgl_shim")]
++        public static extern IntPtr web_gl_get_proc_address(byte* name);
++
++        [JSImport("globalThis.osuWeb.getCanvasWidth")]
++        public static partial int GetCanvasWidth();
++
++        [JSImport("globalThis.osuWeb.getCanvasHeight")]
++        public static partial int GetCanvasHeight();
++
++        [JSImport("globalThis.osuWeb.getDevicePixelRatio")]
++        public static partial double GetDevicePixelRatio();
++
++        [JSImport("globalThis.osuWeb.getRefreshRate")]
++        public static partial double GetRefreshRate();
++
++        [JSImport("globalThis.osuWeb.hasFocus")]
++        public static partial bool HasFocus();
++
++        [JSImport("globalThis.osuWeb.setTitle")]
++        public static partial void SetTitle(string title);
++
++        [JSImport("globalThis.osuWeb.openUrl")]
++        public static partial void OpenUrl(string url);
++    }
++}
+diff --git a/osu.Framework/Platform/Web/WebShaderSource.cs b/osu.Framework/Platform/Web/WebShaderSource.cs
+new file mode 100644
+index 0000000..d703e43
+--- /dev/null
++++ b/osu.Framework/Platform/Web/WebShaderSource.cs
+@@ -0,0 +1,47 @@
++// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.Runtime.InteropServices.JavaScript;
++using System.Runtime.Versioning;
++using osu.Framework.Logging;
++
++namespace osu.Framework.Platform.Web
++{
++    /// <summary>
++    /// Provides cross-compiled shaders to the browser, where the native SPIR-V toolchain is unavailable.
++    /// The page first looks for a precompiled cache file (<c>shader-cache/{filename}</c>), and during development
++    /// falls back to asking the dev server to compile it (<c>POST /__shader</c>).
++    /// </summary>
++    internal static partial class WebShaderSource
++    {
++        /// <summary>
++        /// Returns the raw cache file contents (as written by <see cref="Graphics.Shaders.ShaderCompilationStore"/>), or null if unavailable.
++        /// </summary>
++        public static byte[]? Fetch(string filename, string vertexText, string fragmentText, int target)
++        {
++            if (!OperatingSystem.IsBrowser())
++                return null;
++
++            return fetch(filename, vertexText, fragmentText, target);
++        }
++
++        [SupportedOSPlatform("browser")]
++        private static byte[]? fetch(string filename, string vertexText, string fragmentText, int target)
++        {
++            string? base64 = FetchShaderSync(filename, vertexText, fragmentText, target);
++
++            if (string.IsNullOrEmpty(base64))
++            {
++                Logger.Log($"Shader {filename} could not be fetched.", level: LogLevel.Important);
++                return null;
++            }
++
++            return Convert.FromBase64String(base64);
++        }
++
++        [SupportedOSPlatform("browser")]
++        [JSImport("globalThis.osuWeb.fetchShaderSync")]
++        private static partial string? FetchShaderSync(string filename, string vertexText, string fragmentText, int target);
++    }
++}
+diff --git a/osu.Framework/Platform/Web/WebTaskPump.cs b/osu.Framework/Platform/Web/WebTaskPump.cs
+new file mode 100644
+index 0000000..5d299cf
+--- /dev/null
++++ b/osu.Framework/Platform/Web/WebTaskPump.cs
+@@ -0,0 +1,111 @@
++// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.Diagnostics.CodeAnalysis;
++using System.Linq;
++using System.Reflection;
++using System.Threading.Tasks;
++using osu.Framework.Logging;
++using osu.Framework.Threading;
++
++namespace osu.Framework.Platform.Web
++{
++    /// <summary>
++    /// The browser runtime is single-threaded: work queued to the thread pool only runs after control returns to the JS event loop,
++    /// so a blocking wait on such work can never finish. When the framework needs to wait synchronously, this pumps the queued work
++    /// (thread pool items and <see cref="ThreadedTaskScheduler"/> tasks) inline until the awaited task completes.
++    /// </summary>
++    /// <remarks>
++    /// Relies on the runtime-internal <c>System.Threading.ThreadPoolWorkQueue.Dispatch</c>. This is a stop-gap: blocking waits
++    /// should eventually be removed from web code paths instead.
++    /// </remarks>
++    internal static class WebTaskPump
++    {
++        private static readonly Func<bool>? dispatch = createDispatch();
++
++        [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Kept alive via DynamicDependency below.")]
++        [DynamicDependency("Dispatch", "System.Threading.ThreadPoolWorkQueue", "System.Private.CoreLib")]
++        private static Func<bool>? createDispatch()
++        {
++            if (!RuntimeInfo.IsWeb)
++                return null;
++
++            var method = typeof(object).Assembly
++                                       .GetType("System.Threading.ThreadPoolWorkQueue")?
++                                       .GetMethod("Dispatch", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public, Type.EmptyTypes);
++
++            if (method == null || method.ReturnType != typeof(bool))
++            {
++                Logger.Log("ThreadPoolWorkQueue.Dispatch is unavailable; blocking waits on thread pool work will fail.", level: LogLevel.Important);
++                return null;
++            }
++
++            return method.CreateDelegate<Func<bool>>();
++        }
++
++        /// <summary>
++        /// Runs queued work on the calling thread until <paramref name="task"/> completes or nothing is left to run.
++        /// </summary>
++        public static void RunUntilCompleted(Task task)
++        {
++            if (!RuntimeInfo.IsWeb)
++                return;
++
++            // Run one piece of queued work at a time and stop as soon as the awaited task completes,
++            // so a synchronous wait doesn't drain (and pay for) every unrelated background load.
++            int stalledDispatches = 0;
++            long start = System.Diagnostics.Stopwatch.GetTimestamp();
++
++            try
++            {
++                runUntilCompleted(task, ref stalledDispatches);
++            }
++            finally
++            {
++                double ms = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
++
++                if (ms > 30)
++                {
++                    // Diagnostics: a synchronous wait on the main thread that took long is a visible hitch.
++                    string[] stack = Environment.StackTrace.Split('\n');
++                    string waiter = string.Join(" <- ", stack.Skip(3).Take(6).Select(l => l.Trim().Replace("at ", string.Empty)));
++                    Console.WriteLine($"[web] blocking wait pumped {ms:0} ms for {ThreadedTaskScheduler.DescribeTask(task)} | waiter: {waiter}");
++                }
++            }
++        }
++
++        private static void runUntilCompleted(Task task, ref int stalledDispatches)
++        {
++            while (!task.IsCompleted)
++            {
++                if (ThreadedTaskScheduler.RunOneWebTask())
++                    continue;
++
++                long pending = System.Threading.ThreadPool.PendingWorkItemCount;
++
++                if (dispatch != null && pending > 0)
++                {
++                    try
++                    {
++                        dispatch();
++                    }
++                    catch (Exception e)
++                    {
++                        Logger.Error(e, "Thread pool dispatch failed while pumping.");
++                        return;
++                    }
++
++                    // Guard against spinning if the dispatcher couldn't make progress.
++                    if (System.Threading.ThreadPool.PendingWorkItemCount >= pending && !task.IsCompleted && ++stalledDispatches > 3)
++                        return;
++
++                    continue;
++                }
++
++                // Nothing left that could complete the task: let the caller's wait fail loudly rather than spin forever.
++                return;
++            }
++        }
++    }
++}
+diff --git a/osu.Framework/Platform/Web/WebWindow.cs b/osu.Framework/Platform/Web/WebWindow.cs
+new file mode 100644
+index 0000000..3b67f88
+--- /dev/null
++++ b/osu.Framework/Platform/Web/WebWindow.cs
+@@ -0,0 +1,203 @@
++// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++// See the LICENCE file in the repository root for full licence text.
++
++using System;
++using System.Collections.Generic;
++using System.Collections.Immutable;
++using System.Drawing;
++using System.IO;
++using System.Runtime.Versioning;
++using osu.Framework.Bindables;
++using osu.Framework.Configuration;
++using osu.Framework.Graphics;
++using RectangleF = osu.Framework.Graphics.Primitives.RectangleF;
++
++namespace osu.Framework.Platform.Web
++{
++    /// <summary>
++    /// A "window" backed by a canvas element. It does not own a loop: the page calls <see cref="RunFrame"/> from requestAnimationFrame.
++    /// </summary>
++    [SupportedOSPlatform("browser")]
++    internal class WebWindow : IWindow
++    {
++        /// <summary>
++        /// The window created by the running <see cref="WebGameHost"/>, if any.
++        /// </summary>
++        public static WebWindow? Current { get; private set; }
++
++        private readonly WebGraphicsSurface graphicsSurface = new WebGraphicsSurface();
++
++        IGraphicsSurface IWindow.GraphicsSurface => graphicsSurface;
++
++#pragma warning disable CS0067 // events required by the interface but never raised on the web (yet).
++        public event Action? Update;
++        public event Action? ExitRequested;
++        public event Action? Exited;
++        public event Action? Suspended;
++        public event Action? Resumed;
++        public event Action? LowOnMemory;
++        public event Action? Resized;
++        public event Action? KeymapChanged;
++        public event Action<string>? DragDrop;
++        public event Action<WindowState>? WindowStateChanged;
++        public event Action<IEnumerable<Display>>? DisplaysChanged;
++#pragma warning restore CS0067
++
++        private readonly BindableBool cursorInWindow = new BindableBool(true);
++        public IBindable<bool> CursorInWindow => cursorInWindow;
++
++        public CursorState CursorState { get; set; }
++        public RectangleF? CursorConfineRect { get; set; }
++        public WindowState WindowState { get; set; } = WindowState.Normal;
++
++        public WindowMode DefaultWindowMode => Configuration.WindowMode.Windowed;
++
++        private readonly BindableBool isActive = new BindableBool(true);
++        public IBindable<bool> IsActive => isActive;
++
++        public BindableSafeArea SafeAreaPadding { get; } = new BindableSafeArea();
++        public IBindable<MarginPadding> BorderSize { get; } = new Bindable<MarginPadding>();
++
++        public IEnumerable<WindowMode> SupportedWindowModes => new[] { Configuration.WindowMode.Windowed };
++        public Bindable<WindowMode> WindowMode { get; } = new Bindable<WindowMode>(Configuration.WindowMode.Windowed);
++
++        public ImmutableArray<Display> Displays { get; private set; } = ImmutableArray<Display>.Empty;
++        public Display PrimaryDisplay { get; private set; } = null!;
++        public Bindable<Display> CurrentDisplayBindable { get; } = new Bindable<Display>();
++
++        private readonly Bindable<DisplayMode> currentDisplayMode = new Bindable<DisplayMode>();
++        public IBindable<DisplayMode> CurrentDisplayMode => currentDisplayMode;
++
++        public Size ClientSize { get; private set; }
++        public Point Position => Point.Empty;
++        public bool PositionAccurate => false;
++        public Size Size => ClientSize;
++        public float Scale => (float)WebInterop.GetDevicePixelRatio();
++        public Size MinSize { get; set; }
++        public Size MaxSize { get; set; }
++        public bool Resizable { get; set; } = true;
++
++        private string title = string.Empty;
++
++        public string Title
++        {
++            get => title;
++            set
++            {
++                title = value;
++                WebInterop.SetTitle(value);
++            }
++        }
++
++        public void SetupWindow(FrameworkConfigManager config)
++        {
++        }
++
++        public void Create()
++        {
++            graphicsSurface.Initialise();
++            refreshSize();
++
++            var mode = new DisplayMode(null, ClientSize, 32, (float)WebInterop.GetRefreshRate(), 0);
++            var bounds = new Rectangle(Point.Empty, ClientSize);
++
++            PrimaryDisplay = new Display(0, "Browser", bounds, bounds, new[] { mode });
++            Displays = ImmutableArray.Create(PrimaryDisplay);
++            CurrentDisplayBindable.Value = PrimaryDisplay;
++            currentDisplayMode.Value = mode;
++
++            Current = this;
++        }
++
++        /// <summary>
++        /// Does not block. The browser drives frames through <see cref="RunFrame"/>.
++        /// </summary>
++        public void Run()
++        {
++        }
++
++        /// <summary>
++        /// Runs one host frame. Called from requestAnimationFrame.
++        /// </summary>
++        public void RunFrame()
++        {
++            refreshSize();
++
++            bool focused = WebInterop.HasFocus();
++            if (focused != isActive.Value)
++                isActive.Value = focused;
++
++            Update?.Invoke();
++        }
++
++        private void refreshSize()
++        {
++            var size = graphicsSurface.GetDrawableSize();
++
++            if (size == ClientSize)
++                return;
++
++            ClientSize = size;
++            Resized?.Invoke();
++        }
++
++        public void OnDraw()
++        {
++        }
++
++        public void Close()
++        {
++            Exited?.Invoke();
++            Current = null;
++        }
++
++        public void CycleMode()
++        {
++        }
++
++        public void Raise()
++        {
++        }
++
++        public void Hide()
++        {
++        }
++
++        public void Show()
++        {
++        }
++
++        public void Flash(bool flashUntilFocused = false)
++        {
++        }
++
++        public void CancelFlash()
++        {
++        }
++
++        public void EnableScreenSuspension()
++        {
++        }
++
++        public void DisableScreenSuspension()
++        {
++        }
++
++        [Obsolete("Use IWindow.IsActive.Value instead.")]
++        public bool Focused => isActive.Value;
++
++        public void SetIconFromStream(Stream imageStream)
++        {
++        }
++
++        [Obsolete("This member should not be used. It was never properly implemented for cross-platform use.")]
++        public Point PointToClient(Point point) => point;
++
++        [Obsolete("This member should not be used. It was never properly implemented for cross-platform use.")]
++        public Point PointToScreen(Point point) => point;
++
++        public void Dispose()
++        {
++        }
++    }
++}
+diff --git a/osu.Framework/Platform/Windows/WindowsGLRenderer.cs b/osu.Framework/Platform/Windows/WindowsGLRenderer.cs
+index 5decdc0..eff1c60 100644
+--- a/osu.Framework/Platform/Windows/WindowsGLRenderer.cs
++++ b/osu.Framework/Platform/Windows/WindowsGLRenderer.cs
+@@ -31,7 +31,7 @@ protected override void Initialise(IGraphicsSurface graphicsSurface)
+ 
+             MakeCurrent();
+ 
+-            bool isIntel = GL.GetString(StringName.Vendor).Trim() == "Intel";
++            bool isIntel = osuTK.Graphics.ES30.GL.GetString(StringName.Vendor).Trim() == "Intel";
+ 
+             if (isIntel)
+             {
+diff --git a/osu.Framework/RuntimeInfo.cs b/osu.Framework/RuntimeInfo.cs
+index 778a34c..9904eec 100644
+--- a/osu.Framework/RuntimeInfo.cs
++++ b/osu.Framework/RuntimeInfo.cs
+@@ -45,6 +45,7 @@ public static string GetFrameworkAssemblyPath()
+         public static bool IsDesktop => OS == Platform.Linux || OS == Platform.macOS || OS == Platform.Windows;
+         public static bool IsMobile => OS == Platform.iOS || OS == Platform.Android;
+         public static bool IsApple => OS == Platform.iOS || OS == Platform.macOS;
++        public static bool IsWeb => OS == Platform.Web;
+ 
+         static RuntimeInfo()
+         {
+@@ -58,6 +59,8 @@ static RuntimeInfo()
+                 OS = OS == 0 ? Platform.macOS : throw new InvalidOperationException($"Tried to set OS Platform to {nameof(Platform.macOS)}, but is already {Enum.GetName(OS)}");
+             if (OperatingSystem.IsLinux())
+                 OS = OS == 0 ? Platform.Linux : throw new InvalidOperationException($"Tried to set OS Platform to {nameof(Platform.Linux)}, but is already {Enum.GetName(OS)}");
++            if (OperatingSystem.IsBrowser())
++                OS = OS == 0 ? Platform.Web : throw new InvalidOperationException($"Tried to set OS Platform to {nameof(Platform.Web)}, but is already {Enum.GetName(OS)}");
+ 
+             if (OS == 0)
+                 throw new PlatformNotSupportedException("Operating system could not be detected correctly.");
+@@ -71,7 +74,8 @@ public enum Platform
+             Linux = 2,
+             macOS = 3,
+             iOS = 4,
+-            Android = 5
++            Android = 5,
++            Web = 6
+         }
+     }
+ }
+diff --git a/osu.Framework/Threading/AudioThread.cs b/osu.Framework/Threading/AudioThread.cs
+index abf6333..ef921d6 100644
+--- a/osu.Framework/Threading/AudioThread.cs
++++ b/osu.Framework/Threading/AudioThread.cs
+@@ -55,7 +55,7 @@ internal sealed override void MakeCurrent()
+ 
+         private void onNewFrame()
+         {
+-            if (frameCount++ % 1000 == 0)
++            if (frameCount++ % 1000 == 0 && !RuntimeInfo.IsWeb)
+                 cpu_usage.Value = Bass.CPUUsage;
+ 
+             lock (managers)
+diff --git a/osu.Framework/Threading/GameThread.cs b/osu.Framework/Threading/GameThread.cs
+index 91232df..44c3c32 100644
+--- a/osu.Framework/Threading/GameThread.cs
++++ b/osu.Framework/Threading/GameThread.cs
+@@ -269,7 +269,8 @@ internal void Initialize(bool withThrottling)
+ 
+                 OnInitialize();
+ 
+-                Clock.Throttling = withThrottling;
++                // On the web, frames are paced by requestAnimationFrame; sleeping would block the browser's main thread.
++                Clock.Throttling = withThrottling && !RuntimeInfo.IsWeb;
+ 
+                 Monitor?.MakeCurrent();
+ 
+diff --git a/osu.Framework/Threading/ThreadedTaskScheduler.cs b/osu.Framework/Threading/ThreadedTaskScheduler.cs
+index a6388a2..751bd82 100644
+--- a/osu.Framework/Threading/ThreadedTaskScheduler.cs
++++ b/osu.Framework/Threading/ThreadedTaskScheduler.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ using System;
+@@ -41,6 +41,17 @@ public ThreadedTaskScheduler(int numberOfThreads, string name)
+             this.name = name;
+             tasks = new BlockingCollection<Task>();
+ 
++            if (RuntimeInfo.IsWeb)
++            {
++                // No threads in the browser: tasks are drained on the main thread between frames (see RunPendingWebTasks).
++                threads = ImmutableArray<Thread>.Empty;
++
++                lock (web_schedulers)
++                    web_schedulers.Add(this);
++
++                return;
++            }
++
+             threads = Enumerable.Range(0, numberOfThreads).Select(_ =>
+             {
+                 var thread = new Thread(processTasks)
+@@ -106,10 +117,114 @@ protected override void QueueTask(Task task)
+         /// <param name="task">The task to be executed.</param>
+         /// <param name="taskWasPreviouslyQueued">Whether the task was previously queued.</param>
+         /// <returns>true if the task was successfully inlined; otherwise, false.</returns>
+-        protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => threads.Contains(Thread.CurrentThread) && TryExecuteTask(task);
++        protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => (RuntimeInfo.IsWeb || threads.Contains(Thread.CurrentThread)) && TryExecuteTask(task);
+ 
+         /// <summary>Gets the maximum concurrency level supported by this scheduler.</summary>
+-        public override int MaximumConcurrencyLevel => threads.Length;
++        public override int MaximumConcurrencyLevel => Math.Max(1, threads.Length);
++
++        private static readonly List<ThreadedTaskScheduler> web_schedulers = new List<ThreadedTaskScheduler>();
++
++        private static readonly System.Reflection.FieldInfo task_action_field =
++            typeof(Task).GetField("m_action", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
++
++        /// <summary>
++        /// Best-effort description of what a task runs (delegate + interesting captured values), for diagnostics.
++        /// </summary>
++        internal static string DescribeTask(Task task)
++        {
++            try
++            {
++                if (task_action_field?.GetValue(task) is not Delegate d)
++                    return $"task {task.Id}";
++
++                string description = $"{d.Method.DeclaringType?.Name}.{d.Method.Name}";
++
++                if (d.Target != null)
++                {
++                    var captured = d.Target.GetType().GetFields()
++                                    .Select(f => f.GetValue(d.Target))
++                                    .Where(v => v != null && v is not CancellationToken)
++                                    .Select(v => v is System.Collections.IEnumerable e and not string
++                                        ? string.Join(",", e.Cast<object>().Take(3).Select(o => o?.GetType().Name))
++                                        : v.GetType().Name);
++
++                    description += $" [{string.Join("; ", captured)}]";
++                }
++
++                return description;
++            }
++            catch
++            {
++                return $"task {task.Id}";
++            }
++        }
++
++        /// <summary>
++        /// On the web, runs a single queued task (from any scheduler) on the calling thread.
++        /// </summary>
++        /// <returns>Whether a task was executed.</returns>
++        public static bool RunOneWebTask()
++        {
++            ThreadedTaskScheduler[] schedulers;
++
++            lock (web_schedulers)
++                schedulers = web_schedulers.ToArray();
++
++            foreach (var s in schedulers)
++            {
++                if (s.isDisposed || !s.tasks.TryTake(out var task))
++                    continue;
++
++                Interlocked.Increment(ref s.runningTaskCount);
++                s.TryExecuteTask(task);
++                Interlocked.Decrement(ref s.runningTaskCount);
++                return true;
++            }
++
++            return false;
++        }
++
++        /// <summary>
++        /// On the web, runs queued tasks of all schedulers on the calling (main) thread until <paramref name="budgetMilliseconds"/> is spent.
++        /// </summary>
++        /// <returns>Whether any task was executed.</returns>
++        public static bool RunPendingWebTasks(double budgetMilliseconds)
++        {
++            ThreadedTaskScheduler[] schedulers;
++
++            lock (web_schedulers)
++                schedulers = web_schedulers.ToArray();
++
++            long start = System.Diagnostics.Stopwatch.GetTimestamp();
++            bool ranAny = false;
++
++            bool ranThisPass;
++
++            do
++            {
++                ranThisPass = false;
++
++                foreach (var s in schedulers)
++                {
++                    if (s.isDisposed || !s.tasks.TryTake(out var task))
++                        continue;
++
++                    long taskStart = System.Diagnostics.Stopwatch.GetTimestamp();
++
++                    Interlocked.Increment(ref s.runningTaskCount);
++                    s.TryExecuteTask(task);
++                    Interlocked.Decrement(ref s.runningTaskCount);
++
++                    double taskMs = System.Diagnostics.Stopwatch.GetElapsedTime(taskStart).TotalMilliseconds;
++                    if (taskMs > 30)
++                        Console.WriteLine($"[web] slow background task ({s.name}): {taskMs:0} ms — {DescribeTask(task)}");
++
++                    ranThisPass = ranAny = true;
++                }
++            } while (ranThisPass && System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds < budgetMilliseconds);
++
++            return ranAny;
++        }
+ 
+         private int pendingTaskCount
+         {
+@@ -140,6 +255,12 @@ public void Dispose()
+ 
+             tasks.CompleteAdding();
+ 
++            if (RuntimeInfo.IsWeb)
++            {
++                lock (web_schedulers)
++                    web_schedulers.Remove(this);
++            }
++
+             foreach (var thread in threads)
+                 thread.Join(TimeSpan.FromSeconds(10));
+ 

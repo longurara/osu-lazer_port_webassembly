@@ -1,0 +1,1202 @@
+diff --git a/Directory.Build.props b/Directory.Build.props
+index 1e2f52d..3d3f1a8 100644
+--- a/Directory.Build.props
++++ b/Directory.Build.props
+@@ -10,6 +10,16 @@
+     <!-- https://github.com/dotnet/runtime/issues/129562 -->
+     <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
+   </PropertyGroup>
++  <!-- osu!web: building for the browser (set as a global property by src/osu.Web) uses separate outputs and a managed Realm replacement. -->
++  <PropertyGroup Condition="'$(OsuWeb)' == 'true'">
++    <BaseIntermediateOutputPath>obj-web\</BaseIntermediateOutputPath>
++    <BaseOutputPath>bin-web\</BaseOutputPath>
++    <DefineConstants>$(DefineConstants);OSU_WEB</DefineConstants>
++    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
++  </PropertyGroup>
++  <PropertyGroup Condition="'$(OsuWeb)' != 'true'">
++    <DefaultItemExcludes>$(DefaultItemExcludes);obj-web/**;bin-web/**</DefaultItemExcludes>
++  </PropertyGroup>
+   <PropertyGroup>
+     <ApplicationManifest>$(MSBuildThisFileDirectory)app.manifest</ApplicationManifest>
+   </PropertyGroup>
+diff --git a/osu.Android.props b/osu.Android.props
+index 81753e7..040a590 100644
+--- a/osu.Android.props
++++ b/osu.Android.props
+@@ -1,4 +1,7 @@
+-﻿<Project>
++<Project>
++  <ItemGroup>
++    <ProjectReference Include="$(MSBuildThisFileDirectory)..\osu-framework\osu.Framework.Android\osu.Framework.Android.csproj" />
++  </ItemGroup>
+   <PropertyGroup>
+     <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
+     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+@@ -14,9 +17,6 @@
+          This suppression can be removed after .NET 11, as the use of CoreCLR becomes the default in .NET 11 and above. -->
+     <NoWarn>$(NoWarn);XA1040</NoWarn>
+   </PropertyGroup>
+-  <ItemGroup>
+-    <PackageReference Include="ppy.osu.Framework.Android" Version="2026.1117.0" />
+-  </ItemGroup>
+   <PropertyGroup>
+     <!-- Fody does not handle Android build well, and warns when unchanged.
+          Since Realm objects are not declared directly in Android projects, simply disable Fody. -->
+diff --git a/osu.Android.slnf b/osu.Android.slnf
+index 7d90f97..8753148 100644
+--- a/osu.Android.slnf
++++ b/osu.Android.slnf
+@@ -1,19 +1,22 @@
+-{
+-  "solution": {
+-    "path": "osu.sln",
+-    "projects": [
+-      "osu.Android\\osu.Android.csproj",
+-      "osu.Game.Rulesets.Catch.Tests.Android\\osu.Game.Rulesets.Catch.Tests.Android.csproj",
+-      "osu.Game.Rulesets.Catch\\osu.Game.Rulesets.Catch.csproj",
+-      "osu.Game.Rulesets.Mania.Tests.Android\\osu.Game.Rulesets.Mania.Tests.Android.csproj",
+-      "osu.Game.Rulesets.Mania\\osu.Game.Rulesets.Mania.csproj",
+-      "osu.Game.Rulesets.Osu.Tests.Android\\osu.Game.Rulesets.Osu.Tests.Android.csproj",
+-      "osu.Game.Rulesets.Osu\\osu.Game.Rulesets.Osu.csproj",
+-      "osu.Game.Rulesets.Taiko.Tests.Android\\osu.Game.Rulesets.Taiko.Tests.Android.csproj",
+-      "osu.Game.Rulesets.Taiko\\osu.Game.Rulesets.Taiko.csproj",
+-      "osu.Game.Tests.Android\\osu.Game.Tests.Android.csproj",
+-      "osu.Game.Tests\\osu.Game.Tests.csproj",
+-      "osu.Game\\osu.Game.csproj"
+-    ]
+-  }
+-}
+\ No newline at end of file
++﻿{
++    "solution":  {
++                     "path":  "osu.sln",
++                     "projects":  [
++                                      "osu.Android\\osu.Android.csproj",
++                                      "osu.Game.Rulesets.Catch.Tests.Android\\osu.Game.Rulesets.Catch.Tests.Android.csproj",
++                                      "osu.Game.Rulesets.Catch\\osu.Game.Rulesets.Catch.csproj",
++                                      "osu.Game.Rulesets.Mania.Tests.Android\\osu.Game.Rulesets.Mania.Tests.Android.csproj",
++                                      "osu.Game.Rulesets.Mania\\osu.Game.Rulesets.Mania.csproj",
++                                      "osu.Game.Rulesets.Osu.Tests.Android\\osu.Game.Rulesets.Osu.Tests.Android.csproj",
++                                      "osu.Game.Rulesets.Osu\\osu.Game.Rulesets.Osu.csproj",
++                                      "osu.Game.Rulesets.Taiko.Tests.Android\\osu.Game.Rulesets.Taiko.Tests.Android.csproj",
++                                      "osu.Game.Rulesets.Taiko\\osu.Game.Rulesets.Taiko.csproj",
++                                      "osu.Game.Tests.Android\\osu.Game.Tests.Android.csproj",
++                                      "osu.Game.Tests\\osu.Game.Tests.csproj",
++                                      "osu.Game\\osu.Game.csproj",
++                                      "../osu-framework/osu.Framework/osu.Framework.csproj",
++                                      "../osu-framework/osu.Framework.NativeLibs/osu.Framework.NativeLibs.csproj",
++                                      "../osu-framework/osu.Framework.Android/osu.Framework.Android.csproj"
++                                  ]
++                 }
++}
+diff --git a/osu.Desktop.slnf b/osu.Desktop.slnf
+index 606988c..cb58a50 100644
+--- a/osu.Desktop.slnf
++++ b/osu.Desktop.slnf
+@@ -1,29 +1,31 @@
+-{
+-  "solution": {
+-    "path": "osu.sln",
+-    "projects": [
+-      "osu.Desktop\\osu.Desktop.csproj",
+-      "osu.Game.Benchmarks\\osu.Game.Benchmarks.csproj",
+-      "osu.Game.Rulesets.Catch.Tests\\osu.Game.Rulesets.Catch.Tests.csproj",
+-      "osu.Game.Rulesets.Catch\\osu.Game.Rulesets.Catch.csproj",
+-      "osu.Game.Rulesets.Mania.Tests\\osu.Game.Rulesets.Mania.Tests.csproj",
+-      "osu.Game.Rulesets.Mania\\osu.Game.Rulesets.Mania.csproj",
+-      "osu.Game.Rulesets.Osu.Tests\\osu.Game.Rulesets.Osu.Tests.csproj",
+-      "osu.Game.Rulesets.Osu\\osu.Game.Rulesets.Osu.csproj",
+-      "osu.Game.Rulesets.Taiko.Tests\\osu.Game.Rulesets.Taiko.Tests.csproj",
+-      "osu.Game.Rulesets.Taiko\\osu.Game.Rulesets.Taiko.csproj",
+-      "osu.Game.Tests\\osu.Game.Tests.csproj",
+-      "osu.Game.Tournament.Tests\\osu.Game.Tournament.Tests.csproj",
+-      "osu.Game.Tournament\\osu.Game.Tournament.csproj",
+-      "osu.Game\\osu.Game.csproj",
+-      "Templates\\Rulesets\\ruleset-empty\\osu.Game.Rulesets.EmptyFreeform.Tests\\osu.Game.Rulesets.EmptyFreeform.Tests.csproj",
+-      "Templates\\Rulesets\\ruleset-empty\\osu.Game.Rulesets.EmptyFreeform\\osu.Game.Rulesets.EmptyFreeform.csproj",
+-      "Templates\\Rulesets\\ruleset-example\\osu.Game.Rulesets.Pippidon.Tests\\osu.Game.Rulesets.Pippidon.Tests.csproj",
+-      "Templates\\Rulesets\\ruleset-example\\osu.Game.Rulesets.Pippidon\\osu.Game.Rulesets.Pippidon.csproj",
+-      "Templates\\Rulesets\\ruleset-scrolling-empty\\osu.Game.Rulesets.EmptyScrolling.Tests\\osu.Game.Rulesets.EmptyScrolling.Tests.csproj",
+-      "Templates\\Rulesets\\ruleset-scrolling-empty\\osu.Game.Rulesets.EmptyScrolling\\osu.Game.Rulesets.EmptyScrolling.csproj",
+-      "Templates\\Rulesets\\ruleset-scrolling-example\\osu.Game.Rulesets.Pippidon.Tests\\osu.Game.Rulesets.Pippidon.Tests.csproj",
+-      "Templates\\Rulesets\\ruleset-scrolling-example\\osu.Game.Rulesets.Pippidon\\osu.Game.Rulesets.Pippidon.csproj"
+-    ]
+-  }
+-}
+\ No newline at end of file
++﻿{
++    "solution":  {
++                     "path":  "osu.sln",
++                     "projects":  [
++                                      "osu.Desktop\\osu.Desktop.csproj",
++                                      "osu.Game.Benchmarks\\osu.Game.Benchmarks.csproj",
++                                      "osu.Game.Rulesets.Catch.Tests\\osu.Game.Rulesets.Catch.Tests.csproj",
++                                      "osu.Game.Rulesets.Catch\\osu.Game.Rulesets.Catch.csproj",
++                                      "osu.Game.Rulesets.Mania.Tests\\osu.Game.Rulesets.Mania.Tests.csproj",
++                                      "osu.Game.Rulesets.Mania\\osu.Game.Rulesets.Mania.csproj",
++                                      "osu.Game.Rulesets.Osu.Tests\\osu.Game.Rulesets.Osu.Tests.csproj",
++                                      "osu.Game.Rulesets.Osu\\osu.Game.Rulesets.Osu.csproj",
++                                      "osu.Game.Rulesets.Taiko.Tests\\osu.Game.Rulesets.Taiko.Tests.csproj",
++                                      "osu.Game.Rulesets.Taiko\\osu.Game.Rulesets.Taiko.csproj",
++                                      "osu.Game.Tests\\osu.Game.Tests.csproj",
++                                      "osu.Game.Tournament.Tests\\osu.Game.Tournament.Tests.csproj",
++                                      "osu.Game.Tournament\\osu.Game.Tournament.csproj",
++                                      "osu.Game\\osu.Game.csproj",
++                                      "Templates\\Rulesets\\ruleset-empty\\osu.Game.Rulesets.EmptyFreeform.Tests\\osu.Game.Rulesets.EmptyFreeform.Tests.csproj",
++                                      "Templates\\Rulesets\\ruleset-empty\\osu.Game.Rulesets.EmptyFreeform\\osu.Game.Rulesets.EmptyFreeform.csproj",
++                                      "Templates\\Rulesets\\ruleset-example\\osu.Game.Rulesets.Pippidon.Tests\\osu.Game.Rulesets.Pippidon.Tests.csproj",
++                                      "Templates\\Rulesets\\ruleset-example\\osu.Game.Rulesets.Pippidon\\osu.Game.Rulesets.Pippidon.csproj",
++                                      "Templates\\Rulesets\\ruleset-scrolling-empty\\osu.Game.Rulesets.EmptyScrolling.Tests\\osu.Game.Rulesets.EmptyScrolling.Tests.csproj",
++                                      "Templates\\Rulesets\\ruleset-scrolling-empty\\osu.Game.Rulesets.EmptyScrolling\\osu.Game.Rulesets.EmptyScrolling.csproj",
++                                      "Templates\\Rulesets\\ruleset-scrolling-example\\osu.Game.Rulesets.Pippidon.Tests\\osu.Game.Rulesets.Pippidon.Tests.csproj",
++                                      "Templates\\Rulesets\\ruleset-scrolling-example\\osu.Game.Rulesets.Pippidon\\osu.Game.Rulesets.Pippidon.csproj",
++                                      "../osu-framework/osu.Framework/osu.Framework.csproj",
++                                      "../osu-framework/osu.Framework.NativeLibs/osu.Framework.NativeLibs.csproj"
++                                  ]
++                 }
++}
+diff --git a/osu.Game/Beatmaps/BeatmapInfo.cs b/osu.Game/Beatmaps/BeatmapInfo.cs
+index 1f4d370..90fd97c 100644
+--- a/osu.Game/Beatmaps/BeatmapInfo.cs
++++ b/osu.Game/Beatmaps/BeatmapInfo.cs
+@@ -2,6 +2,7 @@
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ using System;
++using System.Collections.Generic;
+ using System.Diagnostics;
+ using System.Linq;
+ using JetBrains.Annotations;
+@@ -41,8 +42,11 @@ public class BeatmapInfo : RealmObject, IHasGuidPrimaryKey, IBeatmapInfo, IEquat
+ 
+         [JsonIgnore]
+         [Backlink(nameof(ScoreInfo.BeatmapInfo))]
++        #if OSU_WEB
++        public IQueryable<ScoreInfo> Scores => Backlinks<ScoreInfo>(nameof(ScoreInfo.BeatmapInfo));
++        #else
+         public IQueryable<ScoreInfo> Scores { get; } = null!;
+-
++        #endif
+         public BeatmapUserSettings UserSettings { get; set; } = null!;
+ 
+         public BeatmapInfo(RulesetInfo? ruleset = null, BeatmapDifficulty? difficulty = null, BeatmapMetadata? metadata = null)
+diff --git a/osu.Game/Beatmaps/BeatmapMetadata.cs b/osu.Game/Beatmaps/BeatmapMetadata.cs
+index d8bf2c7..d78f2cd 100644
+--- a/osu.Game/Beatmaps/BeatmapMetadata.cs
++++ b/osu.Game/Beatmaps/BeatmapMetadata.cs
+@@ -50,8 +50,11 @@ public class BeatmapMetadata : RealmObject, IBeatmapMetadataInfo, IDeepCloneable
+         /// This information is populated from online sources (<see cref="RealmPopulatingOnlineLookupSource"/>)
+         /// and can meaningfully differ between beatmaps of a single set.
+         /// </summary>
++        #if OSU_WEB
++        public IList<string> UserTags { get; } = new List<string>();
++        #else
+         public IList<string> UserTags { get; } = null!;
+-
++        #endif
+         /// <summary>
+         /// The time in milliseconds to begin playing the track for preview purposes.
+         /// If -1, the track should begin playing at 40% of its length.
+diff --git a/osu.Game/Beatmaps/BeatmapSetInfo.cs b/osu.Game/Beatmaps/BeatmapSetInfo.cs
+index 0aad55b..f7572e1 100644
+--- a/osu.Game/Beatmaps/BeatmapSetInfo.cs
++++ b/osu.Game/Beatmaps/BeatmapSetInfo.cs
+@@ -39,11 +39,16 @@ public class BeatmapSetInfo : RealmObject, IHasGuidPrimaryKey, IHasRealmFiles, I
+ 
+         [JsonIgnore]
+         public IBeatmapMetadataInfo Metadata => Beatmaps.FirstOrDefault()?.Metadata ?? new BeatmapMetadata();
+-
++        #if OSU_WEB
++        public IList<BeatmapInfo> Beatmaps { get; } = new List<BeatmapInfo>();
++        #else
+         public IList<BeatmapInfo> Beatmaps { get; } = null!;
+-
++        #endif
++        #if OSU_WEB
++        public IList<RealmNamedFileUsage> Files { get; } = new List<RealmNamedFileUsage>();
++        #else
+         public IList<RealmNamedFileUsage> Files { get; } = null!;
+-
++        #endif
+         [Ignored]
+         public BeatmapOnlineStatus Status
+         {
+diff --git a/osu.Game/Beatmaps/LocalCachedBeatmapMetadataSource.cs b/osu.Game/Beatmaps/LocalCachedBeatmapMetadataSource.cs
+index 18bdc44..6d163de 100644
+--- a/osu.Game/Beatmaps/LocalCachedBeatmapMetadataSource.cs
++++ b/osu.Game/Beatmaps/LocalCachedBeatmapMetadataSource.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ using System;
+@@ -51,6 +51,10 @@ public LocalCachedBeatmapMetadataSource(Storage storage)
+ 
+         private bool shouldFetchCache()
+         {
++#if OSU_WEB
++            // osu!web: the cache lives on a CDN without CORS headers and needs native SQLite; not usable in the browser.
++            return false;
++#endif
+             // avoid downloading / using cache for unit tests.
+             if (DebugUtils.IsNUnitRunning)
+                 return false;
+diff --git a/osu.Game/Collections/BeatmapCollection.cs b/osu.Game/Collections/BeatmapCollection.cs
+index ca5f8db..2d7a2a7 100644
+--- a/osu.Game/Collections/BeatmapCollection.cs
++++ b/osu.Game/Collections/BeatmapCollection.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ using System;
+@@ -33,8 +33,11 @@ public class BeatmapCollection : RealmObject, IHasGuidPrimaryKey
+         ///
+         /// This can probably change in the future as we build the system up.
+         /// </remarks>
++        #if OSU_WEB
++        public IList<string> BeatmapMD5Hashes { get; } = new List<string>();
++        #else
+         public IList<string> BeatmapMD5Hashes { get; } = null!;
+-
++        #endif
+         /// <summary>
+         /// The date when this collection was last modified.
+         /// </summary>
+diff --git a/osu.Game/IO/Archives/ZipArchiveReader.cs b/osu.Game/IO/Archives/ZipArchiveReader.cs
+index b28968b..35a87dd 100644
+--- a/osu.Game/IO/Archives/ZipArchiveReader.cs
++++ b/osu.Game/IO/Archives/ZipArchiveReader.cs
+@@ -75,6 +75,13 @@ public override Stream GetStream(string name)
+ 
+                 if (entry.Size > 0)
+                 {
++#if OSU_WEB
++                    // osu!web: Mono AOT fails on the pooled-memory stream path ("Cannot box IsByRefLike type Span<byte>"),
++                    // so read into a plain array instead.
++                    byte[] data = new byte[entry.Size];
++                    s.ReadExactly(data);
++                    return new MemoryStream(data, writable: false);
++#endif
+                     var owner = MemoryAllocator.Default.Allocate<byte>((int)entry.Size);
+                     s.ReadExactly(owner.Memory.Span);
+                     return new MemoryOwnerMemoryStream(owner);
+diff --git a/osu.Game/Models/RealmFile.cs b/osu.Game/Models/RealmFile.cs
+index 4d1642f..5e935bc 100644
+--- a/osu.Game/Models/RealmFile.cs
++++ b/osu.Game/Models/RealmFile.cs
+@@ -14,6 +14,10 @@ public class RealmFile : RealmObject, IFileInfo
+         public string Hash { get; set; } = string.Empty;
+ 
+         [Backlink(nameof(RealmNamedFileUsage.File))]
++        #if OSU_WEB
++        public IQueryable<RealmNamedFileUsage> Usages => Backlinks<RealmNamedFileUsage>(nameof(RealmNamedFileUsage.File));
++        #else
+         public IQueryable<RealmNamedFileUsage> Usages { get; } = null!;
++        #endif
+     }
+ }
+diff --git a/osu.Game/OsuGame.cs b/osu.Game/OsuGame.cs
+index 08b4b8a..2d6b0e5 100644
+--- a/osu.Game/OsuGame.cs
++++ b/osu.Game/OsuGame.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ #nullable disable
+@@ -1554,6 +1554,10 @@ private void forwardTabletLogToNotifications(LogEntry entry)
+ 
+         private Task asyncLoadStream;
+ 
++#if OSU_WEB
++        private bool webMainMenuReached;
++#endif
++
+         /// <summary>
+         /// Queues loading the provided component in sequential fashion.
+         /// This operation is limited to a single thread to avoid saturating all cores.
+@@ -1585,6 +1589,26 @@ private T loadComponentSingleFile<T>(T component, Action<Drawable> loadCompleteA
+                     if (previousLoadStream != null)
+                         await previousLoadStream.ConfigureAwait(false);
+ 
++#if OSU_WEB
++                    // osu!web: background loads run on the browser's only thread, so loading the large overlays during the intro
++                    // makes it stutter badly. Hold them until the main menu is showing (with a cap, in case it never does).
++                    // Also never load them during gameplay, where a hitch is most noticeable.
++                    if (component is OsuFocusedOverlayContainer)
++                    {
++                        while (!IsDisposed && !webMainMenuReached)
++                        {
++                            webMainMenuReached = ScreenStack?.CurrentScreen is Screens.Menu.MainMenu;
++                            await Task.Delay(100).ConfigureAwait(false);
++                        }
++
++                        // give the menu's own entrance animation a moment.
++                        await Task.Delay(500).ConfigureAwait(false);
++
++                        while (!IsDisposed && ScreenStack?.CurrentScreen is Screens.Play.Player or Screens.Play.PlayerLoader)
++                            await Task.Delay(250).ConfigureAwait(false);
++                    }
++#endif
++
+                     try
+                     {
+                         Logger.Log($"Loading {component}...");
+@@ -1769,9 +1793,9 @@ private void adjustGlobalScreenOffset()
+         {
+             float adjust = 0f;
+ 
+-            if (Settings.IsLoaded && Settings.State.Value == Visibility.Visible)
++            if (Settings?.IsLoaded == true && Settings.State.Value == Visibility.Visible)
+                 adjust += SettingsPanel.WIDTH * SIDE_OVERLAY_OFFSET_RATIO;
+-            if (Notifications.IsLoaded && Notifications.State.Value == Visibility.Visible)
++            if (Notifications?.IsLoaded == true && Notifications.State.Value == Visibility.Visible)
+                 adjust -= NotificationOverlay.WIDTH * SIDE_OVERLAY_OFFSET_RATIO;
+ 
+             horizontalOffsetAdjust = (float)Interpolation.DampContinuously(horizontalOffsetAdjust, adjust, 100, Time.Elapsed);
+diff --git a/osu.Game/OsuGameBase.cs b/osu.Game/OsuGameBase.cs
+index 6119640..8dfac20 100644
+--- a/osu.Game/OsuGameBase.cs
++++ b/osu.Game/OsuGameBase.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ #nullable disable
+@@ -323,7 +323,19 @@ private void load(ReadableKeyCombinationProvider keyCombinationProvider, Framewo
+ 
+             CurrentLanguage.BindValueChanged(val => frameworkLocale.Value = val.NewValue.ToCultureCode());
+ 
++#if OSU_WEB
++            // osu!web: online services aren't available in the browser build (no threads, CORS, closed auth), so run offline.
++            if (API == null)
++            {
++                var offlineApi = new DummyAPIAccess();
++                offlineApi.Logout();
++                API = offlineApi;
++            }
++
++            dependencies.CacheAs(API);
++#else
+             dependencies.CacheAs(API ??= new APIAccess(this, LocalConfig, endpoints, VersionHash));
++#endif
+ 
+             var defaultBeatmap = new DummyWorkingBeatmap(Audio, Textures);
+ 
+diff --git a/osu.Game/Scoring/ScoreInfo.cs b/osu.Game/Scoring/ScoreInfo.cs
+index 8f0b92d..53c6312 100644
+--- a/osu.Game/Scoring/ScoreInfo.cs
++++ b/osu.Game/Scoring/ScoreInfo.cs
+@@ -59,9 +59,11 @@ public class ScoreInfo : RealmObject, IHasGuidPrimaryKey, IHasRealmFiles, ISoftD
+         public string BeatmapHash { get; set; } = string.Empty;
+ 
+         public RulesetInfo Ruleset { get; set; } = null!;
+-
++        #if OSU_WEB
++        public IList<RealmNamedFileUsage> Files { get; } = new List<RealmNamedFileUsage>();
++        #else
+         public IList<RealmNamedFileUsage> Files { get; } = null!;
+-
++        #endif
+         public string Hash { get; set; } = string.Empty;
+ 
+         public bool DeletePending { get; set; }
+@@ -156,9 +158,11 @@ public class ScoreInfo : RealmObject, IHasGuidPrimaryKey, IHasRealmFiles, ISoftD
+ 
+         [MapTo("MaximumStatistics")]
+         public string MaximumStatisticsJson { get; set; } = string.Empty;
+-
++        #if OSU_WEB
++        public IList<int> Pauses { get; } = new List<int>();
++        #else
+         public IList<int> Pauses { get; } = null!;
+-
++        #endif
+         public ScoreInfo(BeatmapInfo? beatmap = null, RulesetInfo? ruleset = null, RealmUser? realmUser = null)
+         {
+             Ruleset = ruleset ?? new RulesetInfo();
+diff --git a/osu.Game/Screens/Menu/MainMenu.cs b/osu.Game/Screens/Menu/MainMenu.cs
+index 24d3d71..3bced5a 100644
+--- a/osu.Game/Screens/Menu/MainMenu.cs
++++ b/osu.Game/Screens/Menu/MainMenu.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ #nullable disable
+@@ -329,6 +329,10 @@ private bool onLogoClick(Func<bool> originalAction)
+ 
+         private void displayLoginIfApplicable()
+         {
++#if OSU_WEB
++            // osu!web: there are no online services in the browser build, so don't prompt for login.
++            return;
++#endif
+             if (loginDisplayed.Value) return;
+ 
+             if (!api.IsLoggedIn || api.State.Value == APIState.RequiresSecondFactorAuth)
+diff --git a/osu.Game/Screens/Menu/OnlineMenuBanner.cs b/osu.Game/Screens/Menu/OnlineMenuBanner.cs
+index c94a438..798f428 100644
+--- a/osu.Game/Screens/Menu/OnlineMenuBanner.cs
++++ b/osu.Game/Screens/Menu/OnlineMenuBanner.cs
+@@ -1,4 +1,4 @@
+-// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
++﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
+ // See the LICENCE file in the repository root for full licence text.
+ 
+ using System;
+@@ -24,7 +24,12 @@ public partial class OnlineMenuBanner : VisibilityContainer
+     {
+         public double DelayBetweenRotation { get; set; } = 7500;
+ 
++#if OSU_WEB
++        // osu!web: assets.ppy.sh does not allow cross-origin requests from the browser build.
++        public bool FetchOnlineContent { get; set; }
++#else
+         public bool FetchOnlineContent { get; set; } = true;
++#endif
+ 
+         internal Bindable<APIMenuContent> Current { get; } = new Bindable<APIMenuContent>(new APIMenuContent());
+ 
+diff --git a/osu.Game/Skinning/SkinInfo.cs b/osu.Game/Skinning/SkinInfo.cs
+index 4c9c16e..1f319c5 100644
+--- a/osu.Game/Skinning/SkinInfo.cs
++++ b/osu.Game/Skinning/SkinInfo.cs
+@@ -58,9 +58,11 @@ public virtual Skin CreateInstance(IStorageResourceProvider resources)
+ 
+             return (Skin)Activator.CreateInstance(type, this, resources)!;
+         }
+-
++        #if OSU_WEB
++        public IList<RealmNamedFileUsage> Files { get; } = new List<RealmNamedFileUsage>();
++        #else
+         public IList<RealmNamedFileUsage> Files { get; } = null!;
+-
++        #endif
+         public bool DeletePending { get; set; }
+ 
+         public SkinInfo(string? name = null, string? creator = null, string? instantiationInfo = null)
+diff --git a/osu.Game/Storyboards/Drawables/DrawableStoryboardVideo.cs b/osu.Game/Storyboards/Drawables/DrawableStoryboardVideo.cs
+index 69080b9..882eb28 100644
+--- a/osu.Game/Storyboards/Drawables/DrawableStoryboardVideo.cs
++++ b/osu.Game/Storyboards/Drawables/DrawableStoryboardVideo.cs
+@@ -71,12 +71,21 @@ protected override void LoadComplete()
+ 
+                 drawableVideo.FadeIn(500);
+ 
++#if OSU_WEB
++                // osu!web: the browser reports the duration asynchronously; without it, keep the video until the layer ends.
++                if (drawableVideo.Duration > 0)
++#endif
+                 using (drawableVideo.BeginDelayedSequence(drawableVideo.Duration - 500))
+                     drawableVideo.FadeOut(500);
+             }
+         }
+ 
++#if OSU_WEB
++        // osu!web: decoded by the browser instead of FFmpeg (see osu.Framework.Graphics.Video.WebVideo).
++        private partial class DrawableVideo : WebVideo, IFlippable, IVectorScalable
++#else
+         private partial class DrawableVideo : Video, IFlippable, IVectorScalable
++#endif
+         {
+             private bool flipH;
+ 
+diff --git a/osu.Game/Updater/UpdateManager.cs b/osu.Game/Updater/UpdateManager.cs
+index 091fe70..f6d7bc5 100644
+--- a/osu.Game/Updater/UpdateManager.cs
++++ b/osu.Game/Updater/UpdateManager.cs
+@@ -63,8 +63,11 @@ protected override void LoadComplete()
+                     config.SetValue(OsuSetting.ReleaseStream, FixedReleaseStream.Value);
+ 
+                 // notify the user if they're using a build that is not officially sanctioned.
++                // osu!web: always unofficial and fully offline, so the warning (about score submission/online systems) is just noise.
++#if !OSU_WEB
+                 if (RuntimeInfo.EntryAssembly.GetCustomAttribute<OfficialBuildAttribute>() == null)
+                     Notifications.Post(new SimpleNotification { Text = NotificationsStrings.NotOfficialBuild });
++#endif
+             }
+             else
+             {
+diff --git a/osu.Game/osu.Game.csproj b/osu.Game/osu.Game.csproj
+index 91a13c3..40d348e 100644
+--- a/osu.Game/osu.Game.csproj
++++ b/osu.Game/osu.Game.csproj
+@@ -22,29 +22,35 @@
+     <PackageReference Include="AutoMapper" Version="13.0.1">
+       <NoWarn>NU1903</NoWarn>
+     </PackageReference>
+-    <PackageReference Include="DiffPlex" Version="1.9.0"/>
+-    <PackageReference Include="HtmlAgilityPack" Version="1.13.0"/>
+-    <PackageReference Include="Humanizer" Version="3.0.10"/>
++    <PackageReference Include="DiffPlex" Version="1.9.0" />
++    <PackageReference Include="HtmlAgilityPack" Version="1.13.0" />
++    <PackageReference Include="Humanizer" Version="3.0.10" />
+     <PackageReference Include="MessagePack" Version="3.1.12" />
+-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.13"/>
+-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack" Version="10.0.13"/>
+-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.NewtonsoftJson" Version="10.0.13"/>
+-    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.13"/>
+-    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.13"/>
+-    <PackageReference Include="Microsoft.Toolkit.HighPerformance" Version="7.1.2"/>
+-    <PackageReference Include="Newtonsoft.Json" Version="13.0.4"/>
++    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.13" />
++    <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack" Version="10.0.13" />
++    <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.NewtonsoftJson" Version="10.0.13" />
++    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.13" />
++    <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" Version="10.0.13" />
++    <PackageReference Include="Microsoft.Toolkit.HighPerformance" Version="7.1.2" />
++    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+     <PackageReference Include="ppy.LocalisationAnalyser" Version="2026.611.0">
+       <PrivateAssets>all</PrivateAssets>
+       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+     </PackageReference>
+-    <PackageReference Include="Realm" Version="20.1.0"/>
+-    <PackageReference Include="ppy.osu.Framework" Version="2026.1117.0"/>
+-    <PackageReference Include="ppy.osu.Game.Resources" Version="2026.1112.1"/>
+-    <PackageReference Include="Sentry" Version="6.11.0"/>
+-    <PackageReference Include="SharpCompress" Version="0.50.4"/>
+-    <PackageReference Include="NUnit" Version="4.6.1"/>
+-    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5"/>
+-    <PackageReference Include="System.ComponentModel.Annotations" Version="5.0.0"/>
+-    <PackageReference Include="TagLibSharp" Version="2.3.0"/>
++    <PackageReference Include="Realm" Version="20.1.0" Condition="'$(OsuWeb)' != 'true'" />
++    <PackageReference Include="ppy.osu.Game.Resources" Version="2026.1112.1" />
++    <PackageReference Include="Sentry" Version="6.11.0" />
++    <PackageReference Include="SharpCompress" Version="0.50.4" />
++    <PackageReference Include="NUnit" Version="4.6.1" />
++    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
++    <PackageReference Include="System.ComponentModel.Annotations" Version="5.0.0" />
++    <PackageReference Include="TagLibSharp" Version="2.3.0" />
++  </ItemGroup>
++  <ItemGroup>
++    <ProjectReference Include="..\..\osu-framework\osu.Framework\osu.Framework.csproj" />
++  </ItemGroup>
++  <ItemGroup Condition="'$(OsuWeb)' == 'true'">
++    <!-- osu!web: managed in-memory replacement for the native Realm SDK. -->
++    <ProjectReference Include="..\..\..\src\Realms.Web\Realms.Web.csproj" />
+   </ItemGroup>
+ </Project>
+diff --git a/osu.iOS.props b/osu.iOS.props
+index 3c9bfbd..ecffbfb 100644
+--- a/osu.iOS.props
++++ b/osu.iOS.props
+@@ -1,4 +1,7 @@
+-﻿<Project>
++<Project>
++  <ItemGroup>
++    <ProjectReference Include="$(MSBuildThisFileDirectory)..\osu-framework\osu.Framework.iOS\osu.Framework.iOS.csproj" />
++  </ItemGroup>
+   <PropertyGroup>
+     <CodesignKey>iPhone Developer</CodesignKey>
+     <NullabilityInfoContextSupport>true</NullabilityInfoContextSupport>
+@@ -16,7 +19,5 @@
+     <UseInterpreter>false</UseInterpreter>
+     <MtouchInterpreter>-all</MtouchInterpreter>
+   </PropertyGroup>
+-  <ItemGroup>
+-    <PackageReference Include="ppy.osu.Framework.iOS" Version="2026.1117.0" />
+-  </ItemGroup>
++  <Import Project="$(MSBuildThisFileDirectory)../osu-framework/osu.Framework.iOS.props"/>
+ </Project>
+diff --git a/osu.iOS.slnf b/osu.iOS.slnf
+index 48b1a09..ef1f8c1 100644
+--- a/osu.iOS.slnf
++++ b/osu.iOS.slnf
+@@ -1,19 +1,22 @@
+-{
+-  "solution": {
+-    "path": "osu.sln",
+-    "projects": [
+-      "osu.Game.Rulesets.Catch.Tests.iOS\\osu.Game.Rulesets.Catch.Tests.iOS.csproj",
+-      "osu.Game.Rulesets.Catch\\osu.Game.Rulesets.Catch.csproj",
+-      "osu.Game.Rulesets.Mania.Tests.iOS\\osu.Game.Rulesets.Mania.Tests.iOS.csproj",
+-      "osu.Game.Rulesets.Mania\\osu.Game.Rulesets.Mania.csproj",
+-      "osu.Game.Rulesets.Osu.Tests.iOS\\osu.Game.Rulesets.Osu.Tests.iOS.csproj",
+-      "osu.Game.Rulesets.Osu\\osu.Game.Rulesets.Osu.csproj",
+-      "osu.Game.Rulesets.Taiko.Tests.iOS\\osu.Game.Rulesets.Taiko.Tests.iOS.csproj",
+-      "osu.Game.Rulesets.Taiko\\osu.Game.Rulesets.Taiko.csproj",
+-      "osu.Game.Tests.iOS\\osu.Game.Tests.iOS.csproj",
+-      "osu.Game.Tests\\osu.Game.Tests.csproj",
+-      "osu.Game\\osu.Game.csproj",
+-      "osu.iOS\\osu.iOS.csproj"
+-    ]
+-  }
+-}
+\ No newline at end of file
++﻿{
++    "solution":  {
++                     "path":  "osu.sln",
++                     "projects":  [
++                                      "osu.Game.Rulesets.Catch.Tests.iOS\\osu.Game.Rulesets.Catch.Tests.iOS.csproj",
++                                      "osu.Game.Rulesets.Catch\\osu.Game.Rulesets.Catch.csproj",
++                                      "osu.Game.Rulesets.Mania.Tests.iOS\\osu.Game.Rulesets.Mania.Tests.iOS.csproj",
++                                      "osu.Game.Rulesets.Mania\\osu.Game.Rulesets.Mania.csproj",
++                                      "osu.Game.Rulesets.Osu.Tests.iOS\\osu.Game.Rulesets.Osu.Tests.iOS.csproj",
++                                      "osu.Game.Rulesets.Osu\\osu.Game.Rulesets.Osu.csproj",
++                                      "osu.Game.Rulesets.Taiko.Tests.iOS\\osu.Game.Rulesets.Taiko.Tests.iOS.csproj",
++                                      "osu.Game.Rulesets.Taiko\\osu.Game.Rulesets.Taiko.csproj",
++                                      "osu.Game.Tests.iOS\\osu.Game.Tests.iOS.csproj",
++                                      "osu.Game.Tests\\osu.Game.Tests.csproj",
++                                      "osu.Game\\osu.Game.csproj",
++                                      "osu.iOS\\osu.iOS.csproj",
++                                      "../osu-framework/osu.Framework/osu.Framework.csproj",
++                                      "../osu-framework/osu.Framework.NativeLibs/osu.Framework.NativeLibs.csproj",
++                                      "../osu-framework/osu.Framework.iOS/osu.Framework.iOS.csproj"
++                                  ]
++                 }
++}
+diff --git a/osu.sln b/osu.sln
+index 63da18c..e48ce56 100644
+--- a/osu.sln
++++ b/osu.sln
+@@ -100,164 +100,511 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "CodeAnalysis", "CodeAnalysi
+ 		CodeAnalysis\osu.globalconfig = CodeAnalysis\osu.globalconfig
+ 	EndProjectSection
+ EndProject
++Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "osu.Framework", "..\osu-framework\osu.Framework\osu.Framework.csproj", "{FDBE9F65-410A-40C0-9C09-71EF1256A607}"
++EndProject
++Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "osu.Framework.NativeLibs", "..\osu-framework\osu.Framework.NativeLibs\osu.Framework.NativeLibs.csproj", "{5898B733-8835-4BD3-83E5-C1ED5DEBA407}"
++EndProject
++Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "osu.Framework.Android", "..\osu-framework\osu.Framework.Android\osu.Framework.Android.csproj", "{CB03CF19-22B0-403B-92AC-EA19B6195D55}"
++EndProject
++Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "osu.Framework.iOS", "..\osu-framework\osu.Framework.iOS\osu.Framework.iOS.csproj", "{C9F635AE-CCD9-4681-A296-735F393F5046}"
++EndProject
+ Global
+ 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+ 		Debug|Any CPU = Debug|Any CPU
++		Debug|x64 = Debug|x64
++		Debug|x86 = Debug|x86
+ 		Release|Any CPU = Release|Any CPU
++		Release|x64 = Release|x64
++		Release|x86 = Release|x86
+ 	EndGlobalSection
+ 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+ 		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Debug|x64.Build.0 = Debug|Any CPU
++		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Release|Any CPU.Build.0 = Release|Any CPU
++		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Release|x64.ActiveCfg = Release|Any CPU
++		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Release|x64.Build.0 = Release|Any CPU
++		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Release|x86.ActiveCfg = Release|Any CPU
++		{2A66DD92-ADB1-4994-89E2-C94E04ACDA0D}.Release|x86.Build.0 = Release|Any CPU
+ 		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Debug|x64.Build.0 = Debug|Any CPU
++		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Release|Any CPU.Build.0 = Release|Any CPU
++		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Release|x64.ActiveCfg = Release|Any CPU
++		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Release|x64.Build.0 = Release|Any CPU
++		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Release|x86.ActiveCfg = Release|Any CPU
++		{C92A607B-1FDD-4954-9F92-03FF547D9080}.Release|x86.Build.0 = Release|Any CPU
+ 		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Debug|x64.Build.0 = Debug|Any CPU
++		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Release|Any CPU.Build.0 = Release|Any CPU
++		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Release|x64.ActiveCfg = Release|Any CPU
++		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Release|x64.Build.0 = Release|Any CPU
++		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Release|x86.ActiveCfg = Release|Any CPU
++		{58F6C80C-1253-4A0E-A465-B8C85EBEADF3}.Release|x86.Build.0 = Release|Any CPU
+ 		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Debug|x64.Build.0 = Debug|Any CPU
++		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Release|Any CPU.Build.0 = Release|Any CPU
++		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Release|x64.ActiveCfg = Release|Any CPU
++		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Release|x64.Build.0 = Release|Any CPU
++		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Release|x86.ActiveCfg = Release|Any CPU
++		{F167E17A-7DE6-4AF5-B920-A5112296C695}.Release|x86.Build.0 = Release|Any CPU
+ 		{48F4582B-7687-4621-9CBE-5C24197CB536}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{48F4582B-7687-4621-9CBE-5C24197CB536}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{48F4582B-7687-4621-9CBE-5C24197CB536}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{48F4582B-7687-4621-9CBE-5C24197CB536}.Debug|x64.Build.0 = Debug|Any CPU
++		{48F4582B-7687-4621-9CBE-5C24197CB536}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{48F4582B-7687-4621-9CBE-5C24197CB536}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{48F4582B-7687-4621-9CBE-5C24197CB536}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{48F4582B-7687-4621-9CBE-5C24197CB536}.Release|Any CPU.Build.0 = Release|Any CPU
++		{48F4582B-7687-4621-9CBE-5C24197CB536}.Release|x64.ActiveCfg = Release|Any CPU
++		{48F4582B-7687-4621-9CBE-5C24197CB536}.Release|x64.Build.0 = Release|Any CPU
++		{48F4582B-7687-4621-9CBE-5C24197CB536}.Release|x86.ActiveCfg = Release|Any CPU
++		{48F4582B-7687-4621-9CBE-5C24197CB536}.Release|x86.Build.0 = Release|Any CPU
+ 		{54377672-20B1-40AF-8087-5CF73BF3953A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{54377672-20B1-40AF-8087-5CF73BF3953A}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{54377672-20B1-40AF-8087-5CF73BF3953A}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{54377672-20B1-40AF-8087-5CF73BF3953A}.Debug|x64.Build.0 = Debug|Any CPU
++		{54377672-20B1-40AF-8087-5CF73BF3953A}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{54377672-20B1-40AF-8087-5CF73BF3953A}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{54377672-20B1-40AF-8087-5CF73BF3953A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{54377672-20B1-40AF-8087-5CF73BF3953A}.Release|Any CPU.Build.0 = Release|Any CPU
++		{54377672-20B1-40AF-8087-5CF73BF3953A}.Release|x64.ActiveCfg = Release|Any CPU
++		{54377672-20B1-40AF-8087-5CF73BF3953A}.Release|x64.Build.0 = Release|Any CPU
++		{54377672-20B1-40AF-8087-5CF73BF3953A}.Release|x86.ActiveCfg = Release|Any CPU
++		{54377672-20B1-40AF-8087-5CF73BF3953A}.Release|x86.Build.0 = Release|Any CPU
+ 		{419659FD-72EA-4678-9EB8-B22A746CED70}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{419659FD-72EA-4678-9EB8-B22A746CED70}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{419659FD-72EA-4678-9EB8-B22A746CED70}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{419659FD-72EA-4678-9EB8-B22A746CED70}.Debug|x64.Build.0 = Debug|Any CPU
++		{419659FD-72EA-4678-9EB8-B22A746CED70}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{419659FD-72EA-4678-9EB8-B22A746CED70}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{419659FD-72EA-4678-9EB8-B22A746CED70}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{419659FD-72EA-4678-9EB8-B22A746CED70}.Release|Any CPU.Build.0 = Release|Any CPU
++		{419659FD-72EA-4678-9EB8-B22A746CED70}.Release|x64.ActiveCfg = Release|Any CPU
++		{419659FD-72EA-4678-9EB8-B22A746CED70}.Release|x64.Build.0 = Release|Any CPU
++		{419659FD-72EA-4678-9EB8-B22A746CED70}.Release|x86.ActiveCfg = Release|Any CPU
++		{419659FD-72EA-4678-9EB8-B22A746CED70}.Release|x86.Build.0 = Release|Any CPU
+ 		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Debug|x64.Build.0 = Debug|Any CPU
++		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Release|Any CPU.Build.0 = Release|Any CPU
++		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Release|x64.ActiveCfg = Release|Any CPU
++		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Release|x64.Build.0 = Release|Any CPU
++		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Release|x86.ActiveCfg = Release|Any CPU
++		{3AD63355-D6B1-4365-8D31-5652C989BEF1}.Release|x86.Build.0 = Release|Any CPU
+ 		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Debug|x64.Build.0 = Debug|Any CPU
++		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Release|Any CPU.Build.0 = Release|Any CPU
++		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Release|x64.ActiveCfg = Release|Any CPU
++		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Release|x64.Build.0 = Release|Any CPU
++		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Release|x86.ActiveCfg = Release|Any CPU
++		{7E9E9C34-B204-406B-82E2-E01E900699CD}.Release|x86.Build.0 = Release|Any CPU
+ 		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Debug|x64.Build.0 = Debug|Any CPU
++		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Release|Any CPU.Build.0 = Release|Any CPU
++		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Release|x64.ActiveCfg = Release|Any CPU
++		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Release|x64.Build.0 = Release|Any CPU
++		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Release|x86.ActiveCfg = Release|Any CPU
++		{B698561F-FB28-46B1-857E-3CA7B92F9D70}.Release|x86.Build.0 = Release|Any CPU
+ 		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Debug|x64.Build.0 = Debug|Any CPU
++		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Release|Any CPU.Build.0 = Release|Any CPU
++		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Release|x64.ActiveCfg = Release|Any CPU
++		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Release|x64.Build.0 = Release|Any CPU
++		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Release|x86.ActiveCfg = Release|Any CPU
++		{6A2D5D58-0261-4A75-BE84-2BE8B076B7C2}.Release|x86.Build.0 = Release|Any CPU
+ 		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Debug|x64.Build.0 = Debug|Any CPU
++		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Release|Any CPU.Build.0 = Release|Any CPU
++		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Release|x64.ActiveCfg = Release|Any CPU
++		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Release|x64.Build.0 = Release|Any CPU
++		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Release|x86.ActiveCfg = Release|Any CPU
++		{5672CA4D-1B37-425B-A118-A8DA26E78938}.Release|x86.Build.0 = Release|Any CPU
+ 		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Debug|x64.Build.0 = Debug|Any CPU
++		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Release|Any CPU.Build.0 = Release|Any CPU
+-		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Release|Any CPU.ActiveCfg = Release|Any CPU
+-		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Release|Any CPU.Build.0 = Release|Any CPU
++		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Release|x64.ActiveCfg = Release|Any CPU
++		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Release|x64.Build.0 = Release|Any CPU
++		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Release|x86.ActiveCfg = Release|Any CPU
++		{5789E78D-38F9-4072-AB7B-978F34B2C17F}.Release|x86.Build.0 = Release|Any CPU
+ 		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Debug|Any CPU.Build.0 = Debug|Any CPU
+-		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Release|Any CPU.ActiveCfg = Release|Any CPU
+-		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Release|Any CPU.Build.0 = Release|Any CPU
++		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Debug|x64.Build.0 = Debug|Any CPU
++		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Debug|x86.Build.0 = Debug|Any CPU
++		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Release|Any CPU.Build.0 = Release|Any CPU
++		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Release|x64.ActiveCfg = Release|Any CPU
++		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Release|x64.Build.0 = Release|Any CPU
++		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Release|x86.ActiveCfg = Release|Any CPU
++		{3F082D0B-A964-43D7-BDF7-C256D76A50D0}.Release|x86.Build.0 = Release|Any CPU
+ 		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Debug|Any CPU.Build.0 = Debug|Any CPU
+-		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+-		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Release|Any CPU.Build.0 = Release|Any CPU
++		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Debug|x64.Build.0 = Debug|Any CPU
++		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Debug|x86.Build.0 = Debug|Any CPU
++		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Release|Any CPU.Build.0 = Release|Any CPU
++		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Release|x64.ActiveCfg = Release|Any CPU
++		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Release|x64.Build.0 = Release|Any CPU
++		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Release|x86.ActiveCfg = Release|Any CPU
++		{65FF8E19-6934-469B-B690-23C6D6E56A17}.Release|x86.Build.0 = Release|Any CPU
+ 		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+-		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Release|Any CPU.ActiveCfg = Release|Any CPU
+-		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Release|Any CPU.Build.0 = Release|Any CPU
++		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Debug|x64.Build.0 = Debug|Any CPU
++		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Debug|x86.Build.0 = Debug|Any CPU
++		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Release|Any CPU.Build.0 = Release|Any CPU
++		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Release|x64.ActiveCfg = Release|Any CPU
++		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Release|x64.Build.0 = Release|Any CPU
++		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Release|x86.ActiveCfg = Release|Any CPU
++		{7E408809-66AC-49D1-AF4D-98834F9B979A}.Release|x86.Build.0 = Release|Any CPU
+ 		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Debug|Any CPU.Build.0 = Debug|Any CPU
+-		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+-		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Release|Any CPU.Build.0 = Release|Any CPU
++		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Debug|x64.Build.0 = Debug|Any CPU
++		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Debug|x86.Build.0 = Debug|Any CPU
++		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Release|Any CPU.Build.0 = Release|Any CPU
++		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Release|x64.ActiveCfg = Release|Any CPU
++		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Release|x64.Build.0 = Release|Any CPU
++		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Release|x86.ActiveCfg = Release|Any CPU
++		{6653CA6F-DB06-4604-A3FD-762E25C2AF96}.Release|x86.Build.0 = Release|Any CPU
+ 		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+-		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Release|Any CPU.ActiveCfg = Release|Any CPU
+-		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Release|Any CPU.Build.0 = Release|Any CPU
++		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Debug|x64.Build.0 = Debug|Any CPU
++		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Debug|x86.Build.0 = Debug|Any CPU
++		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Release|Any CPU.Build.0 = Release|Any CPU
++		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Release|x64.ActiveCfg = Release|Any CPU
++		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Release|x64.Build.0 = Release|Any CPU
++		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Release|x86.ActiveCfg = Release|Any CPU
++		{39FD990E-B6CE-4B2A-999F-BC008CF2C64C}.Release|x86.Build.0 = Release|Any CPU
+ 		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Debug|x64.Build.0 = Debug|Any CPU
++		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Debug|x86.Build.0 = Debug|Any CPU
++		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Release|Any CPU.Build.0 = Release|Any CPU
++		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Release|x64.ActiveCfg = Release|Any CPU
++		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Release|x64.Build.0 = Release|Any CPU
++		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Release|x86.ActiveCfg = Release|Any CPU
++		{4004C7B7-1A62-43F1-9DF2-52450FA67E70}.Release|x86.Build.0 = Release|Any CPU
+ 		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+ 		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
++		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Debug|x64.Build.0 = Debug|Any CPU
++		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Release|Any CPU.Build.0 = Release|Any CPU
+ 		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Release|Any CPU.Deploy.0 = Release|Any CPU
++		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Release|x64.ActiveCfg = Release|Any CPU
++		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Release|x64.Build.0 = Release|Any CPU
++		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Release|x86.ActiveCfg = Release|Any CPU
++		{D1D5F9A8-B40B-40E6-B02F-482D03346D3D}.Release|x86.Build.0 = Release|Any CPU
+ 		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+ 		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
++		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Debug|x64.Build.0 = Debug|Any CPU
++		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Release|Any CPU.Build.0 = Release|Any CPU
+ 		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Release|Any CPU.Deploy.0 = Release|Any CPU
++		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Release|x64.ActiveCfg = Release|Any CPU
++		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Release|x64.Build.0 = Release|Any CPU
++		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Release|x86.ActiveCfg = Release|Any CPU
++		{C5379ECB-3A94-4D2F-AC3B-2615AC23EB0D}.Release|x86.Build.0 = Release|Any CPU
+ 		{531F1092-DB27-445D-AA33-2A77C7187C99}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{531F1092-DB27-445D-AA33-2A77C7187C99}.Debug|Any CPU.Build.0 = Debug|Any CPU
+ 		{531F1092-DB27-445D-AA33-2A77C7187C99}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
++		{531F1092-DB27-445D-AA33-2A77C7187C99}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{531F1092-DB27-445D-AA33-2A77C7187C99}.Debug|x64.Build.0 = Debug|Any CPU
++		{531F1092-DB27-445D-AA33-2A77C7187C99}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{531F1092-DB27-445D-AA33-2A77C7187C99}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{531F1092-DB27-445D-AA33-2A77C7187C99}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{531F1092-DB27-445D-AA33-2A77C7187C99}.Release|Any CPU.Build.0 = Release|Any CPU
+ 		{531F1092-DB27-445D-AA33-2A77C7187C99}.Release|Any CPU.Deploy.0 = Release|Any CPU
++		{531F1092-DB27-445D-AA33-2A77C7187C99}.Release|x64.ActiveCfg = Release|Any CPU
++		{531F1092-DB27-445D-AA33-2A77C7187C99}.Release|x64.Build.0 = Release|Any CPU
++		{531F1092-DB27-445D-AA33-2A77C7187C99}.Release|x86.ActiveCfg = Release|Any CPU
++		{531F1092-DB27-445D-AA33-2A77C7187C99}.Release|x86.Build.0 = Release|Any CPU
+ 		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+ 		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
++		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Debug|x64.Build.0 = Debug|Any CPU
++		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Release|Any CPU.Build.0 = Release|Any CPU
+ 		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Release|Any CPU.Deploy.0 = Release|Any CPU
++		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Release|x64.ActiveCfg = Release|Any CPU
++		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Release|x64.Build.0 = Release|Any CPU
++		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Release|x86.ActiveCfg = Release|Any CPU
++		{90CAB706-39CB-4B93-9629-3218A6FF8E9B}.Release|x86.Build.0 = Release|Any CPU
+ 		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Debug|Any CPU.Build.0 = Debug|Any CPU
+ 		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
++		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Debug|x64.Build.0 = Debug|Any CPU
++		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Release|Any CPU.Build.0 = Release|Any CPU
+ 		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Release|Any CPU.Deploy.0 = Release|Any CPU
++		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Release|x64.ActiveCfg = Release|Any CPU
++		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Release|x64.Build.0 = Release|Any CPU
++		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Release|x86.ActiveCfg = Release|Any CPU
++		{3701A0A1-8476-42C6-B5C4-D24129B4A484}.Release|x86.Build.0 = Release|Any CPU
+ 		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+ 		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
++		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Debug|x64.Build.0 = Debug|Any CPU
++		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Release|Any CPU.Build.0 = Release|Any CPU
+ 		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Release|Any CPU.Deploy.0 = Release|Any CPU
++		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Release|x64.ActiveCfg = Release|Any CPU
++		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Release|x64.Build.0 = Release|Any CPU
++		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Release|x86.ActiveCfg = Release|Any CPU
++		{5CC222DC-5716-4499-B897-DCBDDA4A5CF9}.Release|x86.Build.0 = Release|Any CPU
+ 		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Debug|x64.Build.0 = Debug|Any CPU
++		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Release|Any CPU.Build.0 = Release|Any CPU
++		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Release|x64.ActiveCfg = Release|Any CPU
++		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Release|x64.Build.0 = Release|Any CPU
++		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Release|x86.ActiveCfg = Release|Any CPU
++		{93632F2D-2BB4-46C1-A7B8-F8CF2FB27118}.Release|x86.Build.0 = Release|Any CPU
+ 		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Debug|x64.Build.0 = Debug|Any CPU
++		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Release|Any CPU.Build.0 = Release|Any CPU
++		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Release|x64.ActiveCfg = Release|Any CPU
++		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Release|x64.Build.0 = Release|Any CPU
++		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Release|x86.ActiveCfg = Release|Any CPU
++		{9014CA66-5217-49F6-8C1E-3430FD08EF61}.Release|x86.Build.0 = Release|Any CPU
+ 		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Debug|x64.Build.0 = Debug|Any CPU
++		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Release|Any CPU.Build.0 = Release|Any CPU
++		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Release|x64.ActiveCfg = Release|Any CPU
++		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Release|x64.Build.0 = Release|Any CPU
++		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Release|x86.ActiveCfg = Release|Any CPU
++		{561DFD5E-5896-40D1-9708-4D692F5BAE66}.Release|x86.Build.0 = Release|Any CPU
+ 		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Debug|x64.Build.0 = Debug|Any CPU
++		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Release|Any CPU.Build.0 = Release|Any CPU
++		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Release|x64.ActiveCfg = Release|Any CPU
++		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Release|x64.Build.0 = Release|Any CPU
++		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Release|x86.ActiveCfg = Release|Any CPU
++		{B325271C-85E7-4DB3-8BBB-B70F242954F8}.Release|x86.Build.0 = Release|Any CPU
+ 		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Debug|x64.Build.0 = Debug|Any CPU
++		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Release|Any CPU.Build.0 = Release|Any CPU
++		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Release|x64.ActiveCfg = Release|Any CPU
++		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Release|x64.Build.0 = Release|Any CPU
++		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Release|x86.ActiveCfg = Release|Any CPU
++		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738}.Release|x86.Build.0 = Release|Any CPU
+ 		{AD923016-F318-49B7-B08B-89DED6DC2422}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{AD923016-F318-49B7-B08B-89DED6DC2422}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{AD923016-F318-49B7-B08B-89DED6DC2422}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{AD923016-F318-49B7-B08B-89DED6DC2422}.Debug|x64.Build.0 = Debug|Any CPU
++		{AD923016-F318-49B7-B08B-89DED6DC2422}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{AD923016-F318-49B7-B08B-89DED6DC2422}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{AD923016-F318-49B7-B08B-89DED6DC2422}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{AD923016-F318-49B7-B08B-89DED6DC2422}.Release|Any CPU.Build.0 = Release|Any CPU
++		{AD923016-F318-49B7-B08B-89DED6DC2422}.Release|x64.ActiveCfg = Release|Any CPU
++		{AD923016-F318-49B7-B08B-89DED6DC2422}.Release|x64.Build.0 = Release|Any CPU
++		{AD923016-F318-49B7-B08B-89DED6DC2422}.Release|x86.ActiveCfg = Release|Any CPU
++		{AD923016-F318-49B7-B08B-89DED6DC2422}.Release|x86.Build.0 = Release|Any CPU
+ 		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Debug|x64.Build.0 = Debug|Any CPU
++		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Release|Any CPU.Build.0 = Release|Any CPU
++		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Release|x64.ActiveCfg = Release|Any CPU
++		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Release|x64.Build.0 = Release|Any CPU
++		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Release|x86.ActiveCfg = Release|Any CPU
++		{B9B92246-02EB-4118-9C6F-85A0D726AA70}.Release|x86.Build.0 = Release|Any CPU
+ 		{B9022390-8184-4548-9DB1-50EB8878D20A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{B9022390-8184-4548-9DB1-50EB8878D20A}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{B9022390-8184-4548-9DB1-50EB8878D20A}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{B9022390-8184-4548-9DB1-50EB8878D20A}.Debug|x64.Build.0 = Debug|Any CPU
++		{B9022390-8184-4548-9DB1-50EB8878D20A}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{B9022390-8184-4548-9DB1-50EB8878D20A}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{B9022390-8184-4548-9DB1-50EB8878D20A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{B9022390-8184-4548-9DB1-50EB8878D20A}.Release|Any CPU.Build.0 = Release|Any CPU
++		{B9022390-8184-4548-9DB1-50EB8878D20A}.Release|x64.ActiveCfg = Release|Any CPU
++		{B9022390-8184-4548-9DB1-50EB8878D20A}.Release|x64.Build.0 = Release|Any CPU
++		{B9022390-8184-4548-9DB1-50EB8878D20A}.Release|x86.ActiveCfg = Release|Any CPU
++		{B9022390-8184-4548-9DB1-50EB8878D20A}.Release|x86.Build.0 = Release|Any CPU
+ 		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+ 		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Debug|x64.Build.0 = Debug|Any CPU
++		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Debug|x86.Build.0 = Debug|Any CPU
+ 		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Release|Any CPU.ActiveCfg = Release|Any CPU
+ 		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Release|Any CPU.Build.0 = Release|Any CPU
++		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Release|x64.ActiveCfg = Release|Any CPU
++		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Release|x64.Build.0 = Release|Any CPU
++		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Release|x86.ActiveCfg = Release|Any CPU
++		{1743BF7C-E6AE-4A06-BAD9-166D62894303}.Release|x86.Build.0 = Release|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Debug|x64.Build.0 = Debug|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Debug|x86.Build.0 = Debug|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Release|Any CPU.Build.0 = Release|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Release|x64.ActiveCfg = Release|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Release|x64.Build.0 = Release|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Release|x86.ActiveCfg = Release|Any CPU
++		{FDBE9F65-410A-40C0-9C09-71EF1256A607}.Release|x86.Build.0 = Release|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Debug|x64.Build.0 = Debug|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Debug|x86.Build.0 = Debug|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Release|Any CPU.Build.0 = Release|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Release|x64.ActiveCfg = Release|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Release|x64.Build.0 = Release|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Release|x86.ActiveCfg = Release|Any CPU
++		{5898B733-8835-4BD3-83E5-C1ED5DEBA407}.Release|x86.Build.0 = Release|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Debug|x64.Build.0 = Debug|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Debug|x86.Build.0 = Debug|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Release|Any CPU.Build.0 = Release|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Release|x64.ActiveCfg = Release|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Release|x64.Build.0 = Release|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Release|x86.ActiveCfg = Release|Any CPU
++		{CB03CF19-22B0-403B-92AC-EA19B6195D55}.Release|x86.Build.0 = Release|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Debug|Any CPU.Build.0 = Debug|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Debug|x64.ActiveCfg = Debug|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Debug|x64.Build.0 = Debug|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Debug|x86.ActiveCfg = Debug|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Debug|x86.Build.0 = Debug|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Release|Any CPU.ActiveCfg = Release|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Release|Any CPU.Build.0 = Release|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Release|x64.ActiveCfg = Release|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Release|x64.Build.0 = Release|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Release|x86.ActiveCfg = Release|Any CPU
++		{C9F635AE-CCD9-4681-A296-735F393F5046}.Release|x86.Build.0 = Release|Any CPU
+ 	EndGlobalSection
+ 	GlobalSection(SolutionProperties) = preSolution
+ 		HideSolutionNode = FALSE
+ 	EndGlobalSection
++	GlobalSection(NestedProjects) = preSolution
++		{CA1DD4A8-FA22-48E0-860F-D57A7ED7D426} = {70CFC05F-CF79-4A7F-81EC-B32F1E564480}
++		{6E22BB20-901E-49B3-90A1-B0E6377FE568} = {CA1DD4A8-FA22-48E0-860F-D57A7ED7D426}
++		{7DBBBA73-6D84-4EBA-8711-EBC2939B04B5} = {CA1DD4A8-FA22-48E0-860F-D57A7ED7D426}
++		{5CB72FDE-BA77-47D1-A556-FEB15AAD4523} = {CA1DD4A8-FA22-48E0-860F-D57A7ED7D426}
++		{0E0EDD4C-1E45-4E03-BC08-0102C98D34B3} = {CA1DD4A8-FA22-48E0-860F-D57A7ED7D426}
++		{9014CA66-5217-49F6-8C1E-3430FD08EF61} = {6E22BB20-901E-49B3-90A1-B0E6377FE568}
++		{561DFD5E-5896-40D1-9708-4D692F5BAE66} = {6E22BB20-901E-49B3-90A1-B0E6377FE568}
++		{B325271C-85E7-4DB3-8BBB-B70F242954F8} = {7DBBBA73-6D84-4EBA-8711-EBC2939B04B5}
++		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738} = {7DBBBA73-6D84-4EBA-8711-EBC2939B04B5}
++		{AD923016-F318-49B7-B08B-89DED6DC2422} = {5CB72FDE-BA77-47D1-A556-FEB15AAD4523}
++		{B9B92246-02EB-4118-9C6F-85A0D726AA70} = {5CB72FDE-BA77-47D1-A556-FEB15AAD4523}
++		{B9022390-8184-4548-9DB1-50EB8878D20A} = {0E0EDD4C-1E45-4E03-BC08-0102C98D34B3}
++		{1743BF7C-E6AE-4A06-BAD9-166D62894303} = {0E0EDD4C-1E45-4E03-BC08-0102C98D34B3}
++	EndGlobalSection
+ 	GlobalSection(ExtensibilityGlobals) = postSolution
+ 		SolutionGuid = {671B0BEC-2403-45B0-9357-2C97CC517668}
+ 	EndGlobalSection
+@@ -290,19 +637,4 @@ Global
+ 		$2.inheritsScope = text/x-csharp
+ 		$2.scope = text/x-csharp
+ 	EndGlobalSection
+-	GlobalSection(NestedProjects) = preSolution
+-		{CA1DD4A8-FA22-48E0-860F-D57A7ED7D426} = {70CFC05F-CF79-4A7F-81EC-B32F1E564480}
+-		{6E22BB20-901E-49B3-90A1-B0E6377FE568} = {CA1DD4A8-FA22-48E0-860F-D57A7ED7D426}
+-		{9014CA66-5217-49F6-8C1E-3430FD08EF61} = {6E22BB20-901E-49B3-90A1-B0E6377FE568}
+-		{561DFD5E-5896-40D1-9708-4D692F5BAE66} = {6E22BB20-901E-49B3-90A1-B0E6377FE568}
+-		{7DBBBA73-6D84-4EBA-8711-EBC2939B04B5} = {CA1DD4A8-FA22-48E0-860F-D57A7ED7D426}
+-		{B325271C-85E7-4DB3-8BBB-B70F242954F8} = {7DBBBA73-6D84-4EBA-8711-EBC2939B04B5}
+-		{4C834F7F-07CA-46C7-8C7B-F10A1B3BC738} = {7DBBBA73-6D84-4EBA-8711-EBC2939B04B5}
+-		{5CB72FDE-BA77-47D1-A556-FEB15AAD4523} = {CA1DD4A8-FA22-48E0-860F-D57A7ED7D426}
+-		{0E0EDD4C-1E45-4E03-BC08-0102C98D34B3} = {CA1DD4A8-FA22-48E0-860F-D57A7ED7D426}
+-		{AD923016-F318-49B7-B08B-89DED6DC2422} = {5CB72FDE-BA77-47D1-A556-FEB15AAD4523}
+-		{B9B92246-02EB-4118-9C6F-85A0D726AA70} = {5CB72FDE-BA77-47D1-A556-FEB15AAD4523}
+-		{B9022390-8184-4548-9DB1-50EB8878D20A} = {0E0EDD4C-1E45-4E03-BC08-0102C98D34B3}
+-		{1743BF7C-E6AE-4A06-BAD9-166D62894303} = {0E0EDD4C-1E45-4E03-BC08-0102C98D34B3}
+-	EndGlobalSection
+ EndGlobal

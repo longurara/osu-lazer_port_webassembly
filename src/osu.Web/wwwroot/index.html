@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>osu! web</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    /* osu! draws its own cursor, so hide the system one over the game. */
+    canvas { display: block; width: 100vw; height: 100vh; cursor: none; }
+    #status { position: fixed; right: 8px; bottom: 8px; color: #8f8; font: 12px monospace; background: #000a; padding: 4px 6px; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div id="status">loading…</div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
